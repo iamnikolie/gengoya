@@ -105,6 +105,8 @@ internal/
 
 ## Deferred
 
+- **ElevenLabs speech provider + voice clone** — planned, waiting on the owner's key
+  and recordings; tasks in [`TODO-elevenlabs.md`](TODO-elevenlabs.md).
 - **Voice design / replication / `GET /v1beta/voices`** — a designed `voice_…` id
   already works in `--voice`; no create/list command yet.
 - **Gemini Interactions API for images** — stay on `generateContent` (Omni video only).
