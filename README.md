@@ -45,6 +45,9 @@ gengoya generate "a red cube on white" --config myproj --out /tmp
 gengoya video "a red paper boat in a rain puddle" --config myproj --out /tmp
 ```
 
+`config init` asks for keys without echoing them and writes the profile at mode
+0600. A profile name is a plain directory name (no `/` or `..`).
+
 `--config <name>` (or `GENGOYA_CONFIG`) is **required** on every command except
 `skill` / `version` / help. Profile lives at `~/.gengoya/<name>/config.yaml`.
 
