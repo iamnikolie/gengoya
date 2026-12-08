@@ -134,3 +134,19 @@ func TestIDForOperationLongIDsStayDistinct(t *testing.T) {
 	assert.LessOrEqual(t, len(a), 64)
 	assert.Equal(t, a, IDForOperation("interactions/"+head+"AAAA"))
 }
+
+func TestJobRefStaysInJobsDir(t *testing.T) {
+	profileDir := t.TempDir()
+	// A record one level above jobs/ must not be reachable by a crafted ref.
+	outside := filepath.Join(profileDir, "planted.json")
+	require.NoError(t, os.WriteFile(outside, []byte(`{"id":"planted","operation":"https://other.test/op"}`), 0o600))
+	require.NoError(t, os.MkdirAll(Dir(profileDir), 0o700))
+
+	for _, ref := range []string{"../planted", `..\planted`, "/" + outside[1:len(outside)-5]} {
+		_, err := Load(profileDir, ref)
+		assert.Error(t, err, ref)
+		_, err = Resolve(profileDir, ref)
+		assert.Error(t, err, ref)
+	}
+	assert.Error(t, Save(profileDir, Job{ID: "../x", Operation: "op"}))
+}

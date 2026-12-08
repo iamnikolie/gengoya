@@ -8,6 +8,7 @@ import (
 
 	"github.com/iamnikolie/gengoya/internal/config"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
 var configCmd = &cobra.Command{
@@ -31,13 +32,8 @@ var configInitCmd = &cobra.Command{
 			return fmt.Errorf("default provider must be openai or gemini")
 		}
 
-		fmt.Print("OpenAI API key (blank = skip): ")
-		openaiKey, _ := r.ReadString('\n')
-		openaiKey = strings.TrimSpace(openaiKey)
-
-		fmt.Print("Gemini API key (blank = skip): ")
-		geminiKey, _ := r.ReadString('\n')
-		geminiKey = strings.TrimSpace(geminiKey)
+		openaiKey := readSecret(r, "OpenAI API key (blank = skip): ")
+		geminiKey := readSecret(r, "Gemini API key (blank = skip): ")
 
 		fmt.Print("Default model alias (blank = registry default): ")
 		model, _ := r.ReadString('\n')
@@ -89,6 +85,22 @@ var configShowCmd = &cobra.Command{
 		}
 		return nil
 	},
+}
+
+// readSecret prompts for a key without echoing it when stdin is a terminal, so
+// it stays out of scrollback and screen recordings; piped input is read as a
+// plain line.
+func readSecret(r *bufio.Reader, prompt string) string {
+	fmt.Print(prompt)
+	if fd := int(os.Stdin.Fd()); r.Buffered() == 0 && term.IsTerminal(fd) {
+		b, err := term.ReadPassword(fd)
+		fmt.Println()
+		if err == nil {
+			return strings.TrimSpace(string(b))
+		}
+	}
+	line, _ := r.ReadString('\n')
+	return strings.TrimSpace(line)
 }
 
 func maskKey(key string) string {

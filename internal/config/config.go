@@ -2,8 +2,11 @@ package config
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -61,8 +64,26 @@ func ProfileDir(profile string) (string, error) {
 	return gengoyaHome(profile)
 }
 
+// Warn receives warnings about the config file (stderr; tests swap it).
+var Warn io.Writer = os.Stderr
+
+// validProfile errors on a profile name that is not one plain directory name:
+// it is joined into a path, so "..", "a/b" or an absolute path would leave
+// ~/.gengoya.
+func validProfile(profile string) error {
+	if profile == "." || strings.ContainsAny(profile, `/\`) || !filepath.IsLocal(profile) {
+		return fmt.Errorf("invalid profile name %q: use a plain name without path separators or '..'", profile)
+	}
+	return nil
+}
+
 // gengoyaHome returns the config directory for the given profile.
 func gengoyaHome(profile string) (string, error) {
+	if profile != "" {
+		if err := validProfile(profile); err != nil {
+			return "", err
+		}
+	}
 	var base string
 	if h := os.Getenv("GENGOYA_HOME"); h != "" {
 		base = h
@@ -86,12 +107,19 @@ func Load(profile string) (*Config, error) {
 		return nil, fmt.Errorf("config.Load: %w", err)
 	}
 
-	data, err := os.ReadFile(filepath.Join(dir, "config.yaml"))
+	path := filepath.Join(dir, "config.yaml")
+	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, fmt.Errorf("config.Load: no config at %s — run 'gengoya config init --config %s'", filepath.Join(dir, "config.yaml"), profile)
 		}
 		return nil, fmt.Errorf("config.Load: %w", err)
+	}
+
+	if runtime.GOOS != "windows" {
+		if st, err := os.Stat(path); err == nil && st.Mode().Perm()&0o077 != 0 {
+			fmt.Fprintf(Warn, "warning: %s holds API keys and is readable by other users (mode %#o); run: chmod 600 %s\n", path, st.Mode().Perm(), path)
+		}
 	}
 
 	var cfg Config
@@ -118,7 +146,15 @@ func Save(cfg *Config, profile string) error {
 	if err != nil {
 		return fmt.Errorf("config.Save: marshal: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), data, 0600); err != nil {
+	path := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		return fmt.Errorf("config.Save: %w", err)
+	}
+	// WriteFile and MkdirAll set modes only on create; tighten what was there.
+	if err := os.Chmod(path, 0600); err != nil {
+		return fmt.Errorf("config.Save: %w", err)
+	}
+	if err := os.Chmod(dir, 0700); err != nil {
 		return fmt.Errorf("config.Save: %w", err)
 	}
 	return nil

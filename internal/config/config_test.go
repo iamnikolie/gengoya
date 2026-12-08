@@ -1,8 +1,10 @@
 package config
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -76,4 +78,59 @@ func TestProfileDir(t *testing.T) {
 	root, err := ProfileDir("")
 	require.NoError(t, err)
 	assert.Equal(t, base, root)
+}
+
+func TestSaveTightensExistingModes(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("GENGOYA_HOME", dir)
+	prof := filepath.Join(dir, "loose")
+	require.NoError(t, os.MkdirAll(prof, 0o755))
+	require.NoError(t, os.Chmod(prof, 0o755))
+	path := filepath.Join(prof, "config.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("default_provider: openai\n"), 0o644))
+	require.NoError(t, os.Chmod(path, 0o644))
+
+	require.NoError(t, Save(&Config{DefaultProvider: "gemini"}, "loose"))
+
+	fi, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
+	di, err := os.Stat(prof)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o700), di.Mode().Perm())
+}
+
+func TestLoadWarnsOnReadableConfig(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no unix modes")
+	}
+	dir := t.TempDir()
+	t.Setenv("GENGOYA_HOME", dir)
+	require.NoError(t, Save(&Config{DefaultProvider: "openai"}, "p"))
+	path := filepath.Join(dir, "p", "config.yaml")
+
+	var buf bytes.Buffer
+	old := Warn
+	Warn = &buf
+	t.Cleanup(func() { Warn = old })
+
+	_, err := Load("p")
+	require.NoError(t, err)
+	assert.Empty(t, buf.String())
+
+	require.NoError(t, os.Chmod(path, 0o644))
+	_, err = Load("p")
+	require.NoError(t, err)
+	assert.Contains(t, buf.String(), "chmod 600")
+}
+
+func TestProfileNameStaysInHome(t *testing.T) {
+	t.Setenv("GENGOYA_HOME", t.TempDir())
+	for _, bad := range []string{"..", ".", "../x", "a/b", `a\b`, "/abs"} {
+		_, err := ProfileDir(bad)
+		assert.Error(t, err, bad)
+		assert.Error(t, Save(&Config{DefaultProvider: "openai"}, bad), bad)
+	}
+	_, err := ProfileDir("work")
+	assert.NoError(t, err)
 }

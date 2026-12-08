@@ -32,8 +32,14 @@ jobs:
             exit 1
           fi
 
+      - name: go mod tidy
+        run: go mod tidy -diff
+
       - name: go vet
         run: go vet ./...
+
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
       - name: go test
         run: go test -race ./...

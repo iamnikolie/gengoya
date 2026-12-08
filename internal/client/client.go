@@ -3,6 +3,7 @@ package client
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,14 +19,53 @@ type Client struct {
 	http      *http.Client
 	Verbose   bool
 	RetryWait time.Duration
+	secrets   []string
 }
 
 // New returns a Client with a ~300s timeout (image gen can be slow).
 func New() *Client {
 	return &Client{
-		http:      &http.Client{Timeout: 300 * time.Second},
+		http:      &http.Client{Timeout: 300 * time.Second, CheckRedirect: checkRedirect},
 		RetryWait: time.Second,
 	}
+}
+
+// AddSecret registers a key whose exact value is masked in verbose output,
+// whatever its format: the patterns in Redact only know today's key shapes.
+func (c *Client) AddSecret(s string) {
+	if len(s) >= 8 {
+		c.secrets = append(c.secrets, s)
+	}
+}
+
+func (c *Client) redact(s string) string {
+	for _, k := range c.secrets {
+		s = strings.ReplaceAll(s, k, "***")
+	}
+	return Redact(s)
+}
+
+// keyHeaders carry a provider key. Go strips Authorization on a cross-host
+// redirect but copies any other header, x-goog-api-key included.
+var keyHeaders = []string{"Authorization", "X-Goog-Api-Key"}
+
+// checkRedirect keeps keys on the host they were sent to: a redirect to
+// another host (port included) loses them, and a redirect from https to
+// plain http is refused outright.
+func checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("client: stopped after 10 redirects")
+	}
+	first := via[0].URL
+	if first.Scheme == "https" && req.URL.Scheme != "https" {
+		return fmt.Errorf("client: refusing redirect from https to %s://%s", req.URL.Scheme, req.URL.Host)
+	}
+	if req.URL.Host != first.Host {
+		for _, h := range keyHeaders {
+			req.Header.Del(h)
+		}
+	}
+	return nil
 }
 
 var (
@@ -89,12 +129,12 @@ func (c *Client) do(ctx context.Context, method, fullURL string, body []byte, he
 		}
 
 		if c.Verbose {
-			fmt.Fprintf(os.Stderr, "→ %s %s\n", method, fullURL)
+			fmt.Fprintf(os.Stderr, "→ %s %s\n", method, c.redact(fullURL))
 			for k, v := range headers {
-				fmt.Fprintln(os.Stderr, Redact(k+": "+v))
+				fmt.Fprintln(os.Stderr, c.redact(k+": "+v))
 			}
 			if body != nil {
-				fmt.Fprintf(os.Stderr, "%s\n", Redact(string(body)))
+				fmt.Fprintf(os.Stderr, "%s\n", c.redact(string(body)))
 			}
 		}
 
@@ -110,7 +150,7 @@ func (c *Client) do(ctx context.Context, method, fullURL string, body []byte, he
 			if binary && resp.StatusCode < 400 {
 				fmt.Fprintf(os.Stderr, "← HTTP %d %s (%d bytes, body omitted)\n", resp.StatusCode, contentType, len(b))
 			} else {
-				fmt.Fprintf(os.Stderr, "← HTTP %d\n%s\n", resp.StatusCode, Redact(string(b)))
+				fmt.Fprintf(os.Stderr, "← HTTP %d\n%s\n", resp.StatusCode, c.redact(string(b)))
 			}
 		}
 

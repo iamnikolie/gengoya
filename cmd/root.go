@@ -126,6 +126,7 @@ Run 'gengoya skill' for the full agent reference.`,
 
 		httpClient = client.New()
 		httpClient.Verbose = verbose
+		httpClient.AddSecret(key)
 
 		if k := cmd.Annotations["kind"]; k == registry.KindMusic || k == registry.KindSpeech {
 			if sel.Provider != "gemini" {
@@ -182,6 +183,7 @@ func videoProviderFor(name string) (provider.VideoProvider, error) {
 		httpClient = client.New()
 		httpClient.Verbose = verbose
 	}
+	httpClient.AddSecret(key)
 	return provider.NewGeminiVideo(key, httpClient), nil
 }
 

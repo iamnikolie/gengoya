@@ -38,8 +38,10 @@ gengoya config init --config myproj
 gengoya config show --config myproj
 ```
 
-Profile path: `~/.gengoya/<name>/config.yaml` (mode `0600`). Override base with
-`GENGOYA_HOME` (tests).
+Profile path: `~/.gengoya/<name>/config.yaml` (mode `0600`, re-applied on every
+`config init`; a group/world-readable file draws a stderr warning). `<name>` is a
+plain directory name — no `/`, `\` or `..`. Override base with `GENGOYA_HOME`
+(tests). `config init` reads keys without echo when stdin is a terminal.
 
 ```yaml
 default_provider: openai

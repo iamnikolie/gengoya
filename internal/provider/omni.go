@@ -417,7 +417,7 @@ func (o *Omni) Wait(ctx context.Context, operation string, interval time.Duratio
 // 1080p/4k), waiting for the file to become ACTIVE first.
 func (o *Omni) Download(ctx context.Context, uri string) (Video, error) {
 	o.waitActive(ctx, uri)
-	return downloadVideo(ctx, o.HTTP, o.APIKey, "Omni", uri)
+	return downloadVideo(ctx, o.HTTP, o.APIKey, "Omni", uri, o.Base)
 }
 
 // waitActive polls a files/<id> handle until its state is ACTIVE (the docs say

@@ -90,6 +90,9 @@ func Save(profileDir string, j Job) error {
 	if j.ID == "" {
 		j.ID = IDForOperation(j.Operation)
 	}
+	if !validID(j.ID) {
+		return fmt.Errorf("jobs.Save: invalid job id %q", j.ID)
+	}
 	if err := os.MkdirAll(Dir(profileDir), 0700); err != nil {
 		return fmt.Errorf("jobs.Save: %w", err)
 	}
@@ -103,8 +106,18 @@ func Save(profileDir string, j Job) error {
 	return nil
 }
 
+// validID reports whether id is a plain record name, as IDForOperation makes
+// them: an id is joined into a path, so separators or ".." would read a file
+// outside the jobs directory.
+func validID(id string) bool {
+	return id != "" && id != "." && !strings.ContainsAny(id, `/\`) && filepath.IsLocal(id)
+}
+
 // Load reads one job by id.
 func Load(profileDir, id string) (Job, error) {
+	if !validID(id) {
+		return Job{}, fmt.Errorf("jobs.Load: invalid job id %q", id)
+	}
 	data, err := os.ReadFile(path(profileDir, id))
 	if err != nil {
 		if os.IsNotExist(err) {

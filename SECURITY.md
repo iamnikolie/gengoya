@@ -24,9 +24,13 @@ Some things are known and by design rather than vulnerabilities:
 - **API keys are stored in plain text** in `~/.gengoya/<profile>/config.yaml`
   at mode 0600 — the same posture as `~/.aws/credentials` or `.netrc`. Use
   `OPENAI_API_KEY` / `GEMINI_API_KEY` from a secret manager if you need better.
-- **`--verbose` prints request and response bodies to stderr.** Keys are
-  redacted, but prompts, base64 media and returned content are not. Redact
-  before pasting output into an issue.
+- **`--verbose` prints request and response bodies to stderr.** The active
+  keys are masked by exact value (plus known key patterns), but prompts, base64
+  media and returned content are not. Redact before pasting output into an issue.
+- **Where keys go.** The OpenAI key goes only to `api.openai.com`; the Gemini key
+  only over https to `generativelanguage.googleapis.com`. A URL from a response
+  or a job record that names any other host is refused, and a redirect to
+  another host drops the key header (https→http redirects are refused).
 - **Every generation is billed by the provider.** gengoya estimates cost and asks
   before expensive calls, and never re-sends a billed request on a 5xx, but the
   estimate is not a guarantee — check your provider's usage dashboard.
