@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -337,7 +338,11 @@ func (v *Veo) Start(ctx context.Context, r VideoRequest) (string, error) {
 
 // Poll fetches the operation state once.
 func (v *Veo) Poll(ctx context.Context, operation string) (VideoOperation, error) {
-	resp, _, err := v.HTTP.Do(ctx, http.MethodGet, OperationURL(operation), nil, map[string]string{
+	opURL, err := keyedURL(OperationURL(operation), "")
+	if err != nil {
+		return VideoOperation{}, fmt.Errorf("provider.Veo.Poll: %w", err)
+	}
+	resp, _, err := v.HTTP.Do(ctx, http.MethodGet, opURL, nil, map[string]string{
 		"x-goog-api-key": v.APIKey,
 	})
 	if err != nil {
@@ -411,19 +416,42 @@ func DownloadURL(uri string) string {
 
 // Download fetches the generated video bytes.
 func (v *Veo) Download(ctx context.Context, uri string) (Video, error) {
-	return downloadVideo(ctx, v.HTTP, v.APIKey, "Veo", uri)
+	return downloadVideo(ctx, v.HTTP, v.APIKey, "Veo", uri, "")
 }
 
-func downloadVideo(ctx context.Context, hc *client.Client, apiKey, who, uri string) (Video, error) {
-	url := DownloadURL(uri)
-	data, contentType, err := hc.DoBinary(ctx, http.MethodGet, url, map[string]string{
+// keyedURL returns raw when the Gemini API key may be sent to it: the scheme
+// and host of the Gemini API, or of base when a provider overrides it (tests).
+// Operation names, returned video URIs and local job records can all carry an
+// absolute URL; the key must never follow one to another host or over http.
+func keyedURL(raw, base string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("bad URL: %w", err)
+	}
+	for _, b := range []string{geminiBase, base} {
+		if b == "" {
+			continue
+		}
+		if bu, err := url.Parse(b); err == nil && u.Scheme == bu.Scheme && u.Host == bu.Host {
+			return raw, nil
+		}
+	}
+	return "", fmt.Errorf("refusing to send the API key to %s://%s: only the Gemini API host gets it", u.Scheme, u.Host)
+}
+
+func downloadVideo(ctx context.Context, hc *client.Client, apiKey, who, uri, base string) (Video, error) {
+	dl, err := keyedURL(DownloadURL(uri), base)
+	if err != nil {
+		return Video{}, fmt.Errorf("provider.%s.Download: %w", who, err)
+	}
+	data, contentType, err := hc.DoBinary(ctx, http.MethodGet, dl, map[string]string{
 		"x-goog-api-key": apiKey,
 	})
 	if err != nil {
 		return Video{}, fmt.Errorf("provider.%s.Download: %w", who, err)
 	}
 	if len(data) == 0 {
-		return Video{}, fmt.Errorf("provider.%s.Download: empty body from %s", who, url)
+		return Video{}, fmt.Errorf("provider.%s.Download: empty body from %s", who, dl)
 	}
 	if strings.HasPrefix(contentType, "application/json") || strings.HasPrefix(contentType, "text/") {
 		return Video{}, fmt.Errorf("provider.%s.Download: expected video, got %s: %s", who, contentType, truncate(string(data), 300))

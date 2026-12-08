@@ -547,7 +547,11 @@ pinned by unit tests so a future refactor cannot silently regress:
 Flow: `POST /v1beta/models/<api_id>:predictLongRunning` → `{"name": "models/…/operations/…"}`
 → poll `GET /v1beta/<operation>` until `done` → download
 `response.generateVideoResponse.generatedSamples[].video.uri` with the API key
-header (`DownloadURL` appends `alt=media` to `:download` URIs). `ParseVeoOperation`
+header (`DownloadURL` appends `alt=media` to `:download` URIs). The key is sent only
+over https to the Gemini API host: an operation name, video URI or job record that
+names another host or plain http is refused before any request (`keyedURL`), and a
+redirect to another host drops the key header (`client.checkRedirect`; https→http
+redirects are refused). `ParseVeoOperation`
 also accepts the `generatedVideos[]` / `videos[]` shapes, surfaces `error.message`,
 and turns an empty `raiMediaFiltered*` result into a real error instead of a
 silent success.
