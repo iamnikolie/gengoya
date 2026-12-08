@@ -2,9 +2,8 @@ version: 2
 
 project_name: gengoya
 
-before:
-  hooks:
-    - go mod tidy
+# No "go mod tidy" hook: a release ships the module set CI checked
+# (CI fails on an untidy go.mod via "go mod tidy -diff").
 
 builds:
   - id: gengoya
