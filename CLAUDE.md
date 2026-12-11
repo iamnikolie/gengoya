@@ -22,6 +22,7 @@ Any CLI surface change (commands, flags, output contract, models) **must** updat
 main.go
 cmd/           cobra commands (one file per command) + skill.md
                video.go / jobs.go / poster.go / videoout.go = the video surface
+               lipsync.go = `gengoya lipsync` (rides submitVideo in video.go) + keep-audio merge
 internal/
   config/      ~/.gengoya/<profile>/config.yaml, GENGOYA_HOME
   registry/    embedded registry.yaml + Lookup/Validate (image + kind: video|music|speech)
@@ -33,6 +34,7 @@ internal/
                audio.go (Lyria music + Gemini TTS on the Gemini struct) + wav.go
                cmd/music.go / speak.go / audio.go = the music + speech surface
   jobs/        detached video job records (~/.gengoya/<profile>/jobs/*.json)
+  lipsync/     pure keep-audio alignment (energy envelopes, speech edges) + ffmpeg argv builders
 ```
 
 ## Conventions
@@ -135,6 +137,36 @@ time. Latency 35-160 s. SPEC §15, RESEARCH §15.
   5xx). Realized cost = `cost.credits/100`, `cost_source: usage`.
 - Minimum charges (Seedance $0.80, Flash $0.52, Kling 4 Flash $0.29) are `min_cost` and
   feed the estimate + $1 guard. Kling 4 prices are **list** (the 20% promo ended 2026-11-30).
+
+## Lip-sync gotchas (live-verified 2026-12-11)
+
+- `gengoya lipsync` = Runway `happywan` / `happywan_prime` in **reference mode**:
+  `image_to_video`, `promptImage: [{uri}]` (no `position`), `referenceAudio: [{type:"audio",uri}]`
+  data URIs (`audio/wav|mpeg|mp4|flac|aac` by extension), integer `duration`, explicit `ratio`.
+  Reference mode cannot mix with keyframes. The model flag is registry data (`audio_ref: true`);
+  the default model is `lipsync_defaults.runway`. Audio length range = the model's `durations`
+  (2-45 s), read via `registry.DurationRange`; duration = `ceil(audio s)`.
+- Live runs (beagle 1440x2560 jpeg, 3.58 s 24 kHz mono WAV, 4 s): 480p 9:16 223 s / 20 credits
+  / 480x854; 720p 9:16 194 s (200 s wall) / 40 credits / 720x1280 h264 + 24 kHz mono aac. Latency
+  ~3-4 min; plan on `--detach`.
+- **Output audio is the model's re-voicing**, not the input file: waveform corr 0.06; the energy
+  envelope matches at +330 / +530 / +610 ms in the three HappyWan-like clips measured (corr 0.39 /
+  0.60 / 0.76). The model also speaks the line ~15-20% slower (speech span 3.2 s in, 3.8-3.9 s
+  out) and its first ~600 ms can carry non-line sound. That is why `--keep-audio` exists. Never
+  claim the clip carries the supplied voice. A single offset is therefore a compromise; a
+  time-stretch (`atempo`) of the original would fit the mouth better but changes the voice speed
+  (not done; decide before adding).
+- keep-audio (`cmd/lipsync.go` `mergeOriginalAudio`, `internal/lipsync`): search +-1000 ms. The
+  envelope lag alone is chance-level on a few seconds of speech (unrelated synthetic pairs reach
+  0.3-0.6), so a lag is trusted if corr >= `strongCorr` 0.65, or corr >= `minCorr` 0.30 **and** it
+  agrees with the speech onset and end of both tracks; a peak within 30 ms of the window edge is
+  never trusted. A first version required edge agreement always and rejected the live 0.76 clip
+  (the model's lead-in sound blurs the onset) - do not re-tighten without real clips. Thresholds:
+  synthetic bursts + 4 real clips only. A weak match falls back to offset 0 with a stderr note;
+  any failure keeps the model's audio (the paid clip is never lost) and prints `audio=model`.
+- `jobs fetch` applies `--keep-audio` from the job record (`keep_audio_from` = absolute audio
+  path, must still exist). `audio` / `audio_offset_ms` on the record feed the status line / JSON.
+- One-of-two-speakers steering via `--prompt` is not verified.
 
 ## Music + speech gotchas (live-verified 2026-10-04)
 

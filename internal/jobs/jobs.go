@@ -40,6 +40,14 @@ type Job struct {
 	Name         string `json:"name,omitempty"`
 	PosterFrames int    `json:"poster_frames"`
 
+	// Lip-sync (`gengoya lipsync --keep-audio`): KeepAudioFrom is the original
+	// audio file to put back into the clip once it is fetched (so a detached job
+	// applies it in `jobs fetch`); Audio says which track the written clip holds
+	// ("original" | "model") and AudioOffsetMS where the original was placed.
+	KeepAudioFrom string `json:"keep_audio_from,omitempty"`
+	Audio         string `json:"audio,omitempty"`
+	AudioOffsetMS *int   `json:"audio_offset_ms,omitempty"`
+
 	CostEstimateUSD float64   `json:"cost_estimate_usd"`
 	CostUSD         float64   `json:"cost_usd,omitempty"`    // actual, from API usage (Omni)
 	CostSource      string    `json:"cost_source,omitempty"` // "usage" when CostUSD is set

@@ -59,6 +59,7 @@ gengoya video "a red paper boat in a rain puddle" --config myproj --out /tmp
 | `gengoya generate "<prompt>"` | text → image(s) |
 | `gengoya edit <image>... "<prompt>"` | image edit (+ optional `--mask`) |
 | `gengoya video "<prompt>"` | text/image → video (Gemini Omni by default; Runway models via `--model`); `--edit` revises a clip (Omni) |
+| `gengoya lipsync --image f.jpg --audio line.wav` | character image + audio → lip-synced clip (Runway HappyWan); `--keep-audio` restores your original audio |
 | `gengoya jobs list` / `status` / `fetch` | detached video jobs |
 | `gengoya music "<prompt>"` | text/image → song or 30 s clip (Lyria, Gemini key) |
 | `gengoya speak "<text>"` | text → WAV speech, 1 voice or 2-speaker dialogue (Gemini TTS) |
@@ -137,8 +138,8 @@ the replacement. The Gemini-Veo-only flags (`--person`) remain but no Gemini reg
 model uses them. Omni's aspect is `16:9` or `9:16` — **no square**.
 
 **Runway models** run behind one Runway Dev key (`providers.runway.api_key` or
-`RUNWAYML_API_SECRET`); `--model` picks them and infers the provider. **Not live-verified
-yet** (built from Runway's API reference; the first account had no credits).
+`RUNWAYML_API_SECRET`); `--model` picks them and infers the provider. Live-verified
+2026-12-11 (RESEARCH §15.4).
 
 | Model | Resolutions | Duration (s) | $/s (incl. audio) | Min per clip |
 |---|---|---|---|---|
@@ -148,6 +149,7 @@ yet** (built from Runway's API reference; the first account had no credits).
 | `kling-4-flash` | 720p | 3-20 | 0.094 | $0.29 |
 | `wan-3` | 480p 720p 1080p | 2-30 | 0.05 / 0.10 / 0.20 | |
 | `veo-3.1` / `veo-3.1-fast` | 720p 1080p | 4, 6, 8 | 0.40 / 0.15 | |
+| `happywan` / `happywan-prime` | 480p 720p 1080p | 2-45 | 0.05 / 0.10 / 0.20 (prime 0.068 / 0.14 / 0.28) | lip-sync only |
 
 ```bash
 gengoya video "a fox in fresh snow" --config myproj --model seedance-2.5-flash --duration 5
@@ -160,6 +162,21 @@ Default resolution is 720p, default duration 5 s where the model allows it (Veo:
 `--image` is the first frame; `--last-frame` works on Veo, Seedance and Wan. `--ref`
 works on Seedance and Wan (cannot be mixed with `--image`) and Kling; Veo takes none.
 The reported cost is Runway's own (`cost.credits / 100`) once the task succeeds.
+
+**Lip-sync** (`gengoya lipsync`, Runway HappyWan): the character in a still image
+speaks a recorded line.
+
+```bash
+gengoya lipsync --image frame.jpg --audio line.wav --config myproj --out clips --name 03
+gengoya lipsync --image frame.jpg --audio line.wav --keep-audio --resolution 720p \
+  --prompt "Only the bulldog on the left speaks." --config myproj --out clips --name 03
+```
+
+The clip is `ceil(audio seconds)` long (audio must be 2-45 s; wav, mp3, m4a, flac, aac),
+default 720p 9:16, about 4 minutes at 480p; works on non-human faces. The model
+re-voices the line, so the audio inside the clip is its rendering, not your file;
+`--keep-audio` puts the original back with ffmpeg, aligned by the loudness envelope
+(needs `ffmpeg` on `PATH`). Output contract and `--detach` / `jobs fetch` match `video`.
 
 All constraint violations are rejected before the API call.
 

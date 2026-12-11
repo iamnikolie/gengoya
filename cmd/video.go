@@ -128,63 +128,70 @@ printed after the video path.`,
 			aspect = "auto"
 		}
 
-		est := registry.EstimateVideoCost(sel.Model, res, dur)
-		if err := confirmCostThreshold(est, videoCostThreshold, assumeYes, os.Stdout, os.Stdin, stderr); err != nil {
-			return err
-		}
-
-		profileDir, err := config.ProfileDir(profile)
-		if err != nil {
-			return err
-		}
-
-		start := time.Now()
-		operation, err := videoProv.Start(cmd.Context(), req)
-		if err != nil {
-			return err
-		}
-
-		job := jobs.Job{
-			ID:              jobs.IDForOperation(operation),
-			Operation:       operation,
-			Provider:        sel.Provider,
-			Model:           sel.Alias,
-			APIID:           sel.Model.APIID,
-			Prompt:          prompt,
-			Resolution:      res,
-			Duration:        dur,
-			Aspect:          aspect,
-			OutDir:          outDir,
-			Name:            nameBase,
-			PosterFrames:    posterFrames,
-			CostEstimateUSD: est,
-			CreatedAt:       time.Now(),
-			State:           jobs.StatePending,
-		}
-		if err := jobs.Save(profileDir, job); err != nil {
-			return err
-		}
-
-		if videoDetach {
-			fmt.Fprintf(stderr, "model=%s id=%s res=%s dur=%ss aspect=%s %s job=%s detached\n",
-				sel.Alias, sel.Model.APIID, res, dur, aspect,
-				costLabel(est), job.ID)
-			if jsonOutput {
-				return emitVideoResult(nil, videoMetaFor(job, jobs.StatePending, time.Since(start)), true, os.Stdout, stderr)
-			}
-			fmt.Fprintln(os.Stdout, operation)
-			return nil
-		}
-
-		ctx, cancel := contextWithTimeout(cmd.Context(), videoTimeout)
-		defer cancel()
-
-		arts, job, err := waitFetchWrite(ctx, videoProv, job, profileDir)
-		if err != nil {
-			return err
-		}
-		return emitVideoResult(arts, videoMetaFor(job, jobs.StateFetched, time.Since(start)), jsonOutput, os.Stdout, stderr)
+		return submitVideo(cmd, req, jobs.Job{
+			Provider:     sel.Provider,
+			Model:        sel.Alias,
+			APIID:        sel.Model.APIID,
+			Prompt:       prompt,
+			Resolution:   res,
+			Duration:     dur,
+			Aspect:       aspect,
+			OutDir:       outDir,
+			Name:         nameBase,
+			PosterFrames: posterFrames,
+		}, registry.EstimateVideoCost(sel.Model, res, dur))
 	},
+}
+
+// submitVideo is the tail every video command shares: confirm the estimated
+// cost, start req, record the job (tmpl carries everything but the operation
+// and state), then either print the operation (--detach) or wait, download,
+// write the clip plus poster and print the paths.
+func submitVideo(cmd *cobra.Command, req provider.VideoRequest, tmpl jobs.Job, est float64) error {
+	if err := confirmCostThreshold(est, videoCostThreshold, assumeYes, os.Stdout, os.Stdin, stderr); err != nil {
+		return err
+	}
+
+	profileDir, err := config.ProfileDir(profile)
+	if err != nil {
+		return err
+	}
+
+	start := time.Now()
+	operation, err := videoProv.Start(cmd.Context(), req)
+	if err != nil {
+		return err
+	}
+
+	job := tmpl
+	job.ID = jobs.IDForOperation(operation)
+	job.Operation = operation
+	job.CostEstimateUSD = est
+	job.CreatedAt = time.Now()
+	job.State = jobs.StatePending
+	if err := jobs.Save(profileDir, job); err != nil {
+		return err
+	}
+
+	if videoDetach {
+		fmt.Fprintf(stderr, "model=%s id=%s res=%s dur=%ss aspect=%s %s job=%s detached\n",
+			job.Model, job.APIID, job.Resolution, job.Duration, job.Aspect,
+			costLabel(est), job.ID)
+		if jsonOutput {
+			return emitVideoResult(nil, videoMetaFor(job, jobs.StatePending, time.Since(start)), true, os.Stdout, stderr)
+		}
+		fmt.Fprintln(os.Stdout, operation)
+		return nil
+	}
+
+	ctx, cancel := contextWithTimeout(cmd.Context(), videoTimeout)
+	defer cancel()
+
+	arts, job, err := waitFetchWrite(ctx, videoProv, job, profileDir)
+	if err != nil {
+		return err
+	}
+	return emitVideoResult(arts, videoMetaFor(job, jobs.StateFetched, time.Since(start)), jsonOutput, os.Stdout, stderr)
 }
 
 // videoMetaFor renders a job record as the --json payload / status line source.
@@ -202,6 +209,8 @@ func videoMetaFor(job jobs.Job, state string, elapsed time.Duration) jsonVideoRe
 		CostEstimateUSD: cost,
 		CostSource:      src,
 		ElapsedMS:       elapsed.Milliseconds(),
+		Audio:           job.Audio,
+		AudioOffsetMS:   job.AudioOffsetMS,
 	}
 }
 
@@ -286,6 +295,10 @@ func waitFetchWrite(ctx context.Context, vp provider.VideoProvider, job jobs.Job
 	}
 	if len(videos) == 0 {
 		return nil, job, fmt.Errorf("operation %s returned no videos", job.Operation)
+	}
+
+	if job.KeepAudioFrom != "" {
+		videos = restoreAudio(ctx, &job, videos)
 	}
 
 	durSecs, _ := strconv.ParseFloat(job.Duration, 64)

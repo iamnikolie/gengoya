@@ -11,6 +11,10 @@ video_defaults:
   gemini: omni-flash
   runway: seedance-2.5-flash
 
+# Default model for `gengoya lipsync`, per provider (models with audio_ref: true).
+lipsync_defaults:
+  runway: happywan
+
 # Defaults for `gengoya music` and `gengoya speak`, per provider.
 music_defaults:
   gemini: lyria-3.5
@@ -357,6 +361,64 @@ models:
     ratios:
       720p: {"16:9": "1280:720", "9:16": "720:1280"}
       1080p: {"16:9": "1920:1080", "9:16": "1080:1920"}
+
+  # HappyWan: the lip-sync models behind `gengoya lipsync`. Reference mode (promptImage
+  # entries WITHOUT position, plus referenceAudio) makes the character speak the audio;
+  # audio_ref marks the schema's referenceAudio (each clip 2-45 s, same range as durations).
+  # Live-verified 2026-12-11 for happywan: beagle frame + 3.58 s WAV, duration 4, 480:854
+  # -> SUCCEEDED in 223 s, 20 credits. The output voice is the model's re-voicing, not the
+  # input audio (see `lipsync --keep-audio`). Keyframe mode (first/last) cannot carry audio
+  # references and, as with Wan 3, follows the frame via auto_* ratios.
+  happywan:
+    provider: runway
+    kind: video
+    api_id: happywan
+    ops: [video]
+    resolutions: ["720p", "480p", "1080p"]
+    durations: ["5", "2", "3", "4", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45"]
+    aspect_ratios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"]
+    max_ref_images: 10
+    image_positions: [first, last]
+    ref_field: promptImage
+    audio_ref: true
+    price_note: "Runway lip-sync; $0.05/s 480p, $0.10/s 720p, $0.20/s 1080p; 2-45s; referenceAudio (gengoya lipsync), refs, first/last frame"
+    price_per_sec:
+      480p: 0.05
+      720p: 0.10
+      1080p: 0.20
+    ratios:
+      480p: {"16:9": "854:480", "9:16": "480:854", "1:1": "640:640", "4:3": "752:560", "3:4": "560:752", "21:9": "992:432"}
+      720p: {"16:9": "1280:720", "9:16": "720:1280", "1:1": "960:960", "4:3": "1112:834", "3:4": "834:1112", "21:9": "1470:630"}
+      1080p: {"16:9": "1920:1080", "9:16": "1080:1920", "1:1": "1440:1440", "4:3": "1664:1248", "3:4": "1248:1664", "21:9": "2206:946"}
+    frame_ratios:
+      480p: auto_480p
+      720p: auto_720p
+      1080p: auto_1080p
+  happywan-prime:
+    provider: runway
+    kind: video
+    api_id: happywan_prime
+    ops: [video]
+    resolutions: ["720p", "480p", "1080p"]
+    durations: ["5", "2", "3", "4", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45"]
+    aspect_ratios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"]
+    max_ref_images: 10
+    image_positions: [first, last]
+    ref_field: promptImage
+    audio_ref: true
+    price_note: "Runway lip-sync, prime tier; $0.068/s 480p, $0.14/s 720p, $0.28/s 1080p; 2-45s; referenceAudio (gengoya lipsync), refs, first/last frame"
+    price_per_sec:
+      480p: 0.068
+      720p: 0.14
+      1080p: 0.28
+    ratios:
+      480p: {"16:9": "854:480", "9:16": "480:854", "1:1": "640:640", "4:3": "752:560", "3:4": "560:752", "21:9": "992:432"}
+      720p: {"16:9": "1280:720", "9:16": "720:1280", "1:1": "960:960", "4:3": "1112:834", "3:4": "834:1112", "21:9": "1470:630"}
+      1080p: {"16:9": "1920:1080", "9:16": "1080:1920", "1:1": "1440:1440", "4:3": "1664:1248", "3:4": "1248:1664", "21:9": "2206:946"}
+    frame_ratios:
+      480p: auto_480p
+      720p: auto_720p
+      1080p: auto_1080p
 
   # ---------- Gemini music (Lyria; generateContent, audio inlineData) ----------
   # Verified live 2026-10-04. Billed per song, flat. Output is MP3 44.1 kHz stereo

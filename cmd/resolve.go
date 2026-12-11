@@ -122,6 +122,45 @@ func resolveVideoModelProvider(reg *registry.Registry, cfg *config.Config, model
 	return resolvedSelection{}, fmt.Errorf("no video model in the registry — check video_defaults")
 }
 
+// resolveLipsyncModelProvider is resolveVideoModelProvider for `gengoya
+// lipsync`: --model must name a video model with an audio reference, and the
+// default comes from the registry's lipsync_defaults.
+func resolveLipsyncModelProvider(reg *registry.Registry, modelFlag, providerFlag string) (resolvedSelection, error) {
+	if modelFlag != "" {
+		m, ok := reg.Lookup(modelFlag)
+		if !ok {
+			return resolvedSelection{}, fmt.Errorf("unknown model alias %q — run 'gengoya models --kind video' (lip-sync models have audio_ref)", modelFlag)
+		}
+		if !registry.IsVideo(m) || !m.AudioRef {
+			return resolvedSelection{}, fmt.Errorf("model %q cannot lip-sync (no audio reference); use happywan or happywan-prime", modelFlag)
+		}
+		if providerFlag != "" && providerFlag != m.Provider {
+			return resolvedSelection{}, fmt.Errorf("--model %q belongs to provider %q, but --provider %q was set", modelFlag, m.Provider, providerFlag)
+		}
+		return resolvedSelection{Alias: modelFlag, Model: m, Provider: m.Provider}, nil
+	}
+
+	candidates := reg.LipsyncProviders()
+	if providerFlag != "" {
+		candidates = []string{providerFlag}
+	}
+	for _, p := range candidates {
+		alias, ok := reg.DefaultLipsyncFor(p)
+		if !ok {
+			continue
+		}
+		m, ok := reg.Lookup(alias)
+		if !ok || !registry.IsVideo(m) || !m.AudioRef {
+			return resolvedSelection{}, fmt.Errorf("lipsync_defaults.%s points at %q, which is not a lip-sync model", p, alias)
+		}
+		return resolvedSelection{Alias: alias, Model: m, Provider: p}, nil
+	}
+	if providerFlag != "" {
+		return resolvedSelection{}, fmt.Errorf("provider %q has no lip-sync model in the registry", providerFlag)
+	}
+	return resolvedSelection{}, fmt.Errorf("no lip-sync model in the registry — check lipsync_defaults")
+}
+
 // applySizeQualityAspect fills size/aspect/quality from flags or model defaults.
 func applySizeQualityAspect(m registry.Model, sizeFlag, aspectFlag, qualityFlag string) (size, aspect, quality string, err error) {
 	size = sizeFlag

@@ -93,8 +93,8 @@ Text-to-video (and image-to-video) from two providers, picked by the model alias
   registry model uses them.
 - **runway** — Seedance 2.5, Kling 4, Wan 3 and Veo 3.1 behind one Runway Dev key
   (`--model seedance-2.5`, …). Async task: gengoya polls (≥5 s apart), downloads
-  the clip and prints its path; `--detach` works. **Not live-verified yet** (the
-  account had 0 credits when it was built) — see "Runway models" below.
+  the clip and prints its path; `--detach` works. Live-verified 2026-12-11 — see
+  "Runway models" below. HappyWan lip-sync has its own command, `gengoya lipsync`.
 
 ```bash
 gengoya video "a red paper boat in a rain puddle" --config myproj --out /tmp
@@ -146,6 +146,8 @@ Constraint errors are raised **before** the API call, e.g.
 | `wan-3` (`wan3`) | runway | 480p/720p/1080p | 2–30 | model default | $0.05 / 0.10 / 0.20 per s |
 | `veo-3.1` (`veo3.1`) | runway | 720p/1080p | 4, 6, 8 | default on | $0.40 per s |
 | `veo-3.1-fast` (`veo3.1_fast`) | runway | 720p/1080p | 4, 6, 8 | default on | $0.15 per s |
+| `happywan` | runway | 480p/720p/1080p | 2–45 | from `--audio` | $0.05 / 0.10 / 0.20 per s; **lip-sync only** (`gengoya lipsync`) |
+| `happywan-prime` (`happywan_prime`) | runway | 480p/720p/1080p | 2–45 | from `--audio` | $0.068 / 0.14 / 0.28 per s; lip-sync only |
 
 Runway: 1 credit = $0.01. The default model for `--provider runway` (no `--model`) is `seedance-2.5-flash`.
 A default 5 s `seedance-2.5` clip ($1.50) trips the $1 confirm guard on a TTY (agents are never prompted).
@@ -203,6 +205,64 @@ non-zero with `failureCode` and `failure`. Cost: the pre-call estimate is
 With `--detach` the same object comes back with `"videos": []` and
 `"state": "pending"` — read `operation` / `job_id` from it. Plain (non-`--json`)
 stdout prints just the operation name.
+
+### lipsync
+
+Make the character in a still image speak a recorded line. Runway HappyWan in
+reference mode: the image and the audio go in as references, the clip comes out
+with the mouth moving to the audio. Same output contract as `video` (clip path,
+then poster path on stdout; status line with the real cost on stderr; `--json`
+the same shape plus `audio` / `audio_offset_ms`).
+
+```bash
+gengoya lipsync --image frame.jpg --audio line.wav --config myproj --out clips --name 03
+gengoya lipsync --image frame.jpg --audio line.wav --keep-audio --resolution 720p \
+  --prompt "Only the bulldog on the left speaks." --config myproj --out clips --name 03 --yes
+gengoya lipsync --image frame.jpg --audio line.mp3 --config myproj --detach   # then: jobs fetch
+```
+
+| Flag | Meaning |
+|---|---|
+| `--image` | the character frame (JPEG, PNG, WebP); required |
+| `--audio` | the line: wav, mp3, m4a, flac or aac, **2-45 s**; required |
+| `--prompt` | text appended to the built-in prompt; use it to say which character speaks |
+| `--model` | `happywan` (default) or `happywan-prime` (dearer tier) |
+| `--resolution` | `480p` / `720p` (default) / `1080p` |
+| `--aspect` | `9:16` (default), `16:9`, `1:1` (also `4:3`, `3:4`, `21:9`) |
+| `--keep-audio` | put the original audio back into the clip (see below); needs ffmpeg |
+| `--detach`, `--poll-interval`, `--timeout`, `--poster-frames`, `--out`, `--name`, `--json`, `--yes` | as in `video` |
+
+- **Duration follows the audio**: `ceil(audio seconds)`; audio under 2 s or over 45 s
+  is an error before any request. WAV length is read from the header (no ffmpeg);
+  other formats need ffprobe.
+- **Cost** = duration x per-second price (`happywan` 480p $0.05/s, 720p $0.10/s,
+  1080p $0.20/s; prime $0.068 / $0.14 / $0.28). The $1 guard applies: a 10 s 720p
+  clip ($1.00) is under it, 11 s is not. Real cost comes from `cost.credits`.
+- **Latency is long**: about 4 minutes at 480p (a 4 s clip took 194-223 s). Use `--detach`
+  and `jobs fetch` for batches; `jobs fetch` applies `--keep-audio` (it is stored on
+  the job record, with the audio file's absolute path, which must still exist).
+- Works on **non-human faces** (a dog, verified live 2026-12-11).
+- **The audio in the clip is not your file.** The model re-voices the line (waveform
+  correlation with the original 0.06; only the energy envelope matches, about 0.37 at
+  a ~300 ms offset). If the exact voice matters, pass `--keep-audio`.
+- **`--keep-audio`**: after download, decode both tracks to mono 8 kHz, compare their
+  loudness envelopes over +-1000 ms (10 ms steps), and mux the original audio onto the
+  copied video stream (AAC 192k, padded or cut to the clip length; the original is
+  silent where the model's track ran ahead). A lag is trusted when the correlation is
+  strong (>= 0.65), or >= 0.30 **and** it agrees with where speech starts and ends in
+  both tracks; otherwise offset 0 is used and stderr says so. Typical live offsets:
+  +330..+610 ms (the model starts the line late and speaks it ~15-20% slower, so one
+  offset is a compromise at the far end of the line). The status line prints
+  `audio=original offset=<ms>ms`, or `audio=model` when the merge failed (a failure
+  never loses the paid clip). One output file.
+- Two characters in the frame, one speaks: steer with `--prompt` ("the one on the left
+  speaks"). Not verified yet.
+- The request is `POST /v1/image_to_video`, `promptImage: [{uri}]` (no `position`),
+  `referenceAudio: [{type: audio, uri}]` as data URIs; reference mode cannot mix with
+  `--image`/`--last-frame` keyframes.
+- The built-in prompt: "Image 1 shows the character. The character speaks the line
+  from Audio 1, mouth moving in exact lip sync with Audio 1. Use Audio 1 as the
+  dialogue track, unchanged. Static camera." plus your `--prompt`.
 
 ### music
 
@@ -270,7 +330,7 @@ gengoya jobs fetch "$op" --config myproj       # wait, download, write, print pa
 (`models/…/operations/<id>`, `interactions/<id>`, `runway/tasks/<uuid>`). `fetch`
 reuses the recorded settings unless `--out` / `--name` / `--poster-frames`
 override them, and an already-fetched job re-prints its recorded paths without
-re-downloading. `fetch` also honours `--poll-interval` / `--timeout`.
+re-downloading. `fetch` also honours `--poll-interval` / `--timeout`. A `lipsync --keep-audio` job is merged with the original audio at fetch time.
 
 `jobs status` prints the state on stdout and **exits non-zero when the job
 failed** (the provider message goes to stderr) — poll it in a loop and check the

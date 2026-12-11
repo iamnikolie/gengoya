@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var runwayAliases = []string{"seedance-2.5", "seedance-2.5-flash", "kling-4", "kling-4-flash", "wan-3", "veo-3.1", "veo-3.1-fast"}
+var runwayAliases = []string{"seedance-2.5", "seedance-2.5-flash", "kling-4", "kling-4-flash", "wan-3", "veo-3.1", "veo-3.1-fast", "happywan", "happywan-prime"}
 
 func TestRunwayModelsAreConsistent(t *testing.T) {
 	r := mustLoad(t)
@@ -199,4 +199,86 @@ func TestRunwayCapabilityFields(t *testing.T) {
 	for _, a := range runwayAliases {
 		assert.Equal(t, a == "veo-3.1" || a == "veo-3.1-fast", m(a).NegativePrompt, a)
 	}
+}
+
+func TestHappyWanLipsyncModels(t *testing.T) {
+	r := mustLoad(t)
+
+	// Only the two HappyWan models carry an audio reference.
+	for alias, m := range r.All() {
+		want := alias == "happywan" || alias == "happywan-prime"
+		assert.Equal(t, want, m.AudioRef, alias)
+	}
+
+	def, ok := r.DefaultLipsyncFor("runway")
+	require.True(t, ok)
+	assert.Equal(t, "happywan", def)
+	assert.Equal(t, []string{"runway"}, r.LipsyncProviders())
+	_, ok = r.DefaultLipsyncFor("gemini")
+	assert.False(t, ok)
+
+	cases := []struct {
+		alias, api        string
+		p480, p720, p1080 float64
+	}{
+		{"happywan", "happywan", 0.05, 0.10, 0.20},
+		{"happywan-prime", "happywan_prime", 0.068, 0.14, 0.28},
+	}
+	// resolution → aspect → ratio, from the schema's size list.
+	ratios := map[string]map[string]string{
+		"480p":  {"16:9": "854:480", "9:16": "480:854", "1:1": "640:640"},
+		"720p":  {"16:9": "1280:720", "9:16": "720:1280", "1:1": "960:960"},
+		"1080p": {"16:9": "1920:1080", "9:16": "1080:1920", "1:1": "1440:1440"},
+	}
+	for _, c := range cases {
+		m, ok := r.Lookup(c.alias)
+		require.True(t, ok, c.alias)
+		assert.Equal(t, "runway", m.Provider)
+		assert.Equal(t, c.api, m.APIID)
+		assert.True(t, IsVideo(m))
+		assert.Equal(t, "720p", DefaultResolution(m), "lipsync default resolution")
+		assert.InDelta(t, c.p480, VideoPricePerSec(m, "480p"), 1e-9)
+		assert.InDelta(t, c.p720, VideoPricePerSec(m, "720p"), 1e-9)
+		assert.InDelta(t, c.p1080, VideoPricePerSec(m, "1080p"), 1e-9)
+		assert.Equal(t, RefFieldPromptImage, m.RefField)
+		assert.Zero(t, m.MinCost)
+
+		lo, hi, ok := DurationRange(m)
+		require.True(t, ok)
+		assert.Equal(t, 2, lo)
+		assert.Equal(t, 45, hi)
+		assert.Len(t, m.Durations, 44, "2..45")
+		assert.NoError(t, ValidateDuration(m, "2"))
+		assert.NoError(t, ValidateDuration(m, "45"))
+		assert.Error(t, ValidateDuration(m, "1"))
+		assert.Error(t, ValidateDuration(m, "46"))
+
+		// Reference mode (lip-sync) uses explicit ratios, never frame_ratios.
+		for res, byAspect := range ratios {
+			for asp, want := range byAspect {
+				got, follows, err := VideoRatio(m, res, asp, false)
+				require.NoError(t, err, "%s %s %s", c.alias, res, asp)
+				assert.Equal(t, want, got, "%s %s %s", c.alias, res, asp)
+				assert.False(t, follows)
+			}
+		}
+		// Keyframe mode follows the frame, as with Wan 3.
+		got, follows, err := VideoRatio(m, "720p", "9:16", true)
+		require.NoError(t, err)
+		assert.Equal(t, "auto_720p", got)
+		assert.True(t, follows)
+	}
+
+	// 4 s of 480p lip-sync = 20 credits, the live cost.
+	hw, _ := r.Lookup("happywan")
+	assert.InDelta(t, 0.20, EstimateVideoCost(hw, "480p", "4"), 1e-9)
+	assert.InDelta(t, 0.40, EstimateVideoCost(hw, "720p", "4"), 1e-9)
+}
+
+func TestDurationRange(t *testing.T) {
+	lo, hi, ok := DurationRange(Model{Durations: []string{"5", "3", "10", "x"}})
+	assert.True(t, ok)
+	assert.Equal(t, []int{3, 10}, []int{lo, hi})
+	_, _, ok = DurationRange(Model{})
+	assert.False(t, ok)
 }

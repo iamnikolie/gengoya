@@ -64,6 +64,7 @@ type Model struct {
 	ImagePositions []string                     `json:"image_positions,omitempty"` // positions a promptImage entry accepts (first, last); empty = bare first-frame string only
 	RefField       string                       `json:"ref_field,omitempty"`       // where --ref goes: "promptImage" (entries without position) | "references"; empty = no reference images
 	NegativePrompt bool                         `json:"negative_prompt,omitempty"` // the schema has negativePrompt
+	AudioRef       bool                         `json:"audio_ref,omitempty"`       // the schema has referenceAudio (lip-sync); its allowed audio length equals the durations range
 
 	// Music-only fields (kind: music). Max reference images reuses MaxRefImages.
 	PricePerSong float64  `json:"price_per_song,omitempty"` // flat USD per generated song/clip
@@ -107,6 +108,7 @@ type fileModel struct {
 	ImagePositions []string                     `yaml:"image_positions"`
 	RefField       string                       `yaml:"ref_field"`
 	NegativePrompt bool                         `yaml:"negative_prompt"`
+	AudioRef       bool                         `yaml:"audio_ref"`
 
 	PricePerSong float64  `yaml:"price_per_song"`
 	Formats      []string `yaml:"formats"`
@@ -122,6 +124,7 @@ type fileModel struct {
 type fileRegistry struct {
 	Defaults       map[string]string    `yaml:"defaults"`
 	VideoDefaults  map[string]string    `yaml:"video_defaults"`
+	LipsyncDefault map[string]string    `yaml:"lipsync_defaults"`
 	MusicDefaults  map[string]string    `yaml:"music_defaults"`
 	SpeechDefaults map[string]string    `yaml:"speech_defaults"`
 	Models         map[string]fileModel `yaml:"models"`
@@ -131,6 +134,7 @@ type fileRegistry struct {
 type Registry struct {
 	defaults      map[string]string
 	videoDefaults map[string]string
+	lipsyncDef    map[string]string
 	kindDefaults  map[string]map[string]string // music | speech → provider → alias
 	models        map[string]Model
 }
@@ -162,6 +166,7 @@ func Parse(data []byte) (*Registry, error) {
 	r := &Registry{
 		defaults:      fr.Defaults,
 		videoDefaults: fr.VideoDefaults,
+		lipsyncDef:    fr.LipsyncDefault,
 		kindDefaults: map[string]map[string]string{
 			KindMusic:  fr.MusicDefaults,
 			KindSpeech: fr.SpeechDefaults,
@@ -216,6 +221,7 @@ func Parse(data []byte) (*Registry, error) {
 			ImagePositions: m.ImagePositions,
 			RefField:       m.RefField,
 			NegativePrompt: m.NegativePrompt,
+			AudioRef:       m.AudioRef,
 
 			PricePerSong: m.PricePerSong,
 			Formats:      m.Formats,
@@ -247,6 +253,42 @@ func (r *Registry) DefaultFor(provider string) (string, bool) {
 func (r *Registry) DefaultVideoFor(provider string) (string, bool) {
 	alias, ok := r.videoDefaults[provider]
 	return alias, ok
+}
+
+// DefaultLipsyncFor returns the default `gengoya lipsync` alias for a provider.
+func (r *Registry) DefaultLipsyncFor(provider string) (string, bool) {
+	alias, ok := r.lipsyncDef[provider]
+	return alias, ok
+}
+
+// LipsyncProviders lists providers that declare a lipsync default, sorted.
+func (r *Registry) LipsyncProviders() []string {
+	out := make([]string, 0, len(r.lipsyncDef))
+	for p := range r.lipsyncDef {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// DurationRange returns the smallest and largest integer in the model's
+// durations list (ok=false when it has none). For audio-reference models this
+// is also the allowed length of the reference audio.
+func DurationRange(m Model) (lo, hi int, ok bool) {
+	for _, d := range m.Durations {
+		n, err := strconv.Atoi(strings.TrimSpace(d))
+		if err != nil {
+			continue
+		}
+		if !ok || n < lo {
+			lo = n
+		}
+		if !ok || n > hi {
+			hi = n
+		}
+		ok = true
+	}
+	return lo, hi, ok
 }
 
 // DefaultKindFor returns the default alias for a music or speech provider.

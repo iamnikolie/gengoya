@@ -35,6 +35,11 @@ type VideoRequest struct {
 	RefImages     [][]byte
 	RefImageNames []string
 
+	// RefAudio is the audio reference for lip-sync (Runway HappyWan,
+	// registry audio_ref): the character speaks it. Needs a reference image.
+	RefAudio      [][]byte
+	RefAudioNames []string
+
 	// Omni stateful editing: an interaction id to continue from, or the bytes
 	// of a local video (<=10s) to edit/extend. Veo rejects both.
 	PreviousInteraction string

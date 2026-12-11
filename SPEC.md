@@ -834,3 +834,25 @@ toggle, `outputFormat`, Kling `hdr`, Kling 4 `4k` (no price), `jobs` on a bare
 `runway/tasks/<uuid>` without a local record, cancelling a task (`DELETE /v1/tasks/{id}`),
 a first paid run.
 
+## 16 · Lip-sync (`gengoya lipsync`) — 2026-12-11
+
+Audio-driven talking clips on Runway HappyWan; research and live numbers in RESEARCH §16.
+
+1. Command `gengoya lipsync --image F --audio A [--prompt T] [--model happywan|happywan-prime]
+   [--aspect 9:16|16:9|1:1] [--resolution 480p|720p|1080p] [--keep-audio]` plus the `video`
+   flags (`--detach`, `--poll-interval`, `--timeout`, `--poster-frames`, `--out`, `--name`,
+   `--json`, `--yes`). Output contract identical to `video`; `--json` gains `audio`
+   (`original` | `model`) and `audio_offset_ms`.
+2. Registry: models carry `audio_ref: true`; `lipsync_defaults.<provider>` names the default
+   (`happywan`). Defaults: 720p, 9:16. Audio length limits = the model's `durations` range
+   (2-45); clip duration = `ceil(audio seconds)`. WAV length from the header, other formats
+   via ffprobe. Audio formats: wav, mp3, m4a, flac, aac.
+3. Wire: reference mode (`promptImage` entries without `position`, `referenceAudio` data
+   URIs); not combinable with keyframes. Prompt = built-in template + `--prompt`.
+4. `--keep-audio`: after download (also at `jobs fetch`, from the job record), mux the original
+   audio onto the copied video stream at the offset found by `internal/lipsync` (envelope
+   cross-correlation, +-1000 ms, trust rule in RESEARCH §16.4); any failure keeps the model's
+   audio and says so on stderr.
+5. Not done: time-stretching the original to the model's pace, mouth-motion-based alignment,
+   several audio references, `--image` keyframe lip-sync.
+

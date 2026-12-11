@@ -110,6 +110,8 @@ Run 'gengoya skill' for the full agent reference.`,
 		switch kind := cmd.Annotations["kind"]; kind {
 		case "video":
 			sel, err = resolveVideoModelProvider(reg, cfg, modelFlag, providerFlag)
+		case "lipsync":
+			sel, err = resolveLipsyncModelProvider(reg, modelFlag, providerFlag)
 		case registry.KindMusic, registry.KindSpeech:
 			sel, err = resolveKindModelProvider(reg, cfg, kind, modelFlag, providerFlag)
 		default:

@@ -529,3 +529,80 @@ func TestRunwayStartRefusedFlagsNeverHitTheAPI(t *testing.T) {
 	assert.Empty(t, api.posts)
 	assert.Empty(t, api.auths)
 }
+
+func wavBytes(tag string) []byte { return WrapPCMAsWAV([]byte(tag), 24000, 1, 16) }
+
+func TestBuildRunwayLipsync(t *testing.T) {
+	// The live-proven shape: reference mode, no position, referenceAudio, integer duration.
+	c := buildRW(t, VideoRequest{
+		Model:      rwModel(t, "happywan"),
+		Prompt:     "Image 1 shows the character. The character speaks the line from Audio 1.",
+		Resolution: "480p", Aspect: "9:16", Duration: "4",
+		RefImages: [][]byte{[]byte(jpegMagic + "frame")}, RefImageNames: []string{"frame.jpg"},
+		RefAudio: [][]byte{wavBytes("line")}, RefAudioNames: []string{"line.wav"},
+	})
+	assert.Equal(t, "/v1/image_to_video", c.Path)
+	want := `{"duration":4,"model":"happywan",` +
+		`"promptImage":[{"uri":"data:image/jpeg;base64,` + base64.StdEncoding.EncodeToString([]byte(jpegMagic+"frame")) + `"}],` +
+		`"promptText":"Image 1 shows the character. The character speaks the line from Audio 1.",` +
+		`"ratio":"480:854",` +
+		`"referenceAudio":[{"type":"audio","uri":"data:audio/wav;base64,` + base64.StdEncoding.EncodeToString(wavBytes("line")) + `"}]}`
+	assert.Equal(t, want, string(c.Body))
+	assert.NotContains(t, string(c.Body), "position", "reference mode: promptImage entries carry no position")
+	assert.NotContains(t, string(c.Body), `"audio":`, "the model's own audio flag stays at its default")
+
+	// Prime tier, 720p 16:9.
+	c = buildRW(t, VideoRequest{
+		Model: rwModel(t, "happywan-prime"), Prompt: "p", Resolution: "720p", Aspect: "16:9", Duration: "10",
+		RefImages: [][]byte{pngBytes("f")}, RefImageNames: []string{"f.png"},
+		RefAudio: [][]byte{[]byte("mp3data")}, RefAudioNames: []string{"line.mp3"},
+	})
+	assert.Contains(t, string(c.Body), `"model":"happywan_prime"`)
+	assert.Contains(t, string(c.Body), `"ratio":"1280:720"`)
+	assert.Contains(t, string(c.Body), `"uri":"data:audio/mpeg;base64,`)
+}
+
+func TestRunwayAudioMime(t *testing.T) {
+	for name, want := range map[string]string{
+		"a.wav": "audio/wav", "A.WAV": "audio/wav", "a.mp3": "audio/mpeg", "a.m4a": "audio/mp4",
+		"a.flac": "audio/flac", "a.aac": "audio/aac", "/x/y.z/line.wav": "audio/wav",
+		"a.ogg": "", "a.txt": "", "wav": "", "": "",
+	} {
+		assert.Equal(t, want, RunwayAudioMime(name), name)
+	}
+}
+
+func TestBuildRunwayAudioErrors(t *testing.T) {
+	hw := rwModel(t, "happywan")
+	frame, line := [][]byte{pngBytes("f")}, [][]byte{wavBytes("l")}
+	base := VideoRequest{Model: hw, Prompt: "p", Resolution: "720p", Aspect: "9:16", Duration: "4",
+		RefImages: frame, RefImageNames: []string{"f.png"}, RefAudio: line, RefAudioNames: []string{"l.wav"}}
+
+	cases := []struct {
+		name   string
+		mutate func(*VideoRequest)
+		want   string
+	}{
+		{"model without audio_ref", func(r *VideoRequest) { r.Model = rwModel(t, "seedance-2.5") }, "does not take an audio reference"},
+		{"veo", func(r *VideoRequest) { r.Model = rwModel(t, "veo-3.1") }, "does not take reference images"},
+		{"keyframe first", func(r *VideoRequest) { r.Image, r.ImageName, r.RefImages = pngBytes("i"), "i.png", nil }, "needs reference mode"},
+		{"keyframe with refs", func(r *VideoRequest) { r.Image, r.ImageName = pngBytes("i"), "i.png" }, "separate modes"},
+		{"no image", func(r *VideoRequest) { r.RefImages, r.RefImageNames = nil, nil }, "needs a reference image"},
+		{"bad extension", func(r *VideoRequest) { r.RefAudioNames = []string{"l.ogg"} }, "unsupported audio file"},
+		{"no extension", func(r *VideoRequest) { r.RefAudioNames = nil }, "unsupported audio file"},
+		{"too many", func(r *VideoRequest) {
+			r.RefAudio = make([][]byte, 11)
+			r.RefAudioNames = make([]string, 11)
+		}, "at most 10 audio references"},
+	}
+	for _, c := range cases {
+		r := base
+		c.mutate(&r)
+		_, err := BuildRunwayRequest(r)
+		require.Error(t, err, c.name)
+		assert.Contains(t, err.Error(), c.want, c.name)
+	}
+
+	_, err := BuildRunwayRequest(base)
+	assert.NoError(t, err)
+}

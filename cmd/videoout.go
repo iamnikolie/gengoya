@@ -34,6 +34,10 @@ type jsonVideoResult struct {
 	CostEstimateUSD float64     `json:"cost_estimate_usd"`
 	CostSource      string      `json:"cost_source,omitempty"`
 	ElapsedMS       int64       `json:"elapsed_ms"`
+	// Lip-sync only: which track the clip holds ("original" | "model") and, for
+	// "original", where it was placed (ms the model's track was delayed).
+	Audio         string `json:"audio,omitempty"`
+	AudioOffsetMS *int   `json:"audio_offset_ms,omitempty"`
 }
 
 type jsonVideo struct {
@@ -120,9 +124,9 @@ func writeVideos(ctx context.Context, outDir, prompt, name string, videos []prov
 // the one an agent can Read.
 func emitVideoResult(arts []videoArtifact, meta jsonVideoResult, jsonOut bool, outW, errW io.Writer) error {
 	for range arts {
-		fmt.Fprintf(errW, "model=%s id=%s res=%s dur=%ss aspect=%s %s ms=%d\n",
+		fmt.Fprintf(errW, "model=%s id=%s res=%s dur=%ss aspect=%s %s ms=%d%s\n",
 			meta.Model, meta.APIID, meta.Resolution, meta.DurationSeconds, meta.Aspect,
-			costLabel(meta.CostEstimateUSD), meta.ElapsedMS)
+			costLabel(meta.CostEstimateUSD), meta.ElapsedMS, audioLabel(meta))
 	}
 
 	if jsonOut {
@@ -142,6 +146,17 @@ func emitVideoResult(arts []videoArtifact, meta jsonVideoResult, jsonOut bool, o
 		}
 	}
 	return nil
+}
+
+// audioLabel names the track a lip-sync clip holds, or "" for other clips.
+func audioLabel(meta jsonVideoResult) string {
+	switch {
+	case meta.Audio == "original" && meta.AudioOffsetMS != nil:
+		return fmt.Sprintf(" audio=original offset=%dms", *meta.AudioOffsetMS)
+	case meta.Audio != "":
+		return " audio=" + meta.Audio
+	}
+	return ""
 }
 
 // costLabel renders the estimated USD price of a clip.

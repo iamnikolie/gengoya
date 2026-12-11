@@ -527,3 +527,60 @@ Prompt "a red paper boat drifting across a rain puddle, slow camera push", 16:9.
 Seedance duration bounds from the API's own validation errors: `>=4`, `<=30` (both
 variants). Validation 400s are not billed (balance unchanged). Still open: Kling 4 4K
 price, Kling `--last-frame` shape, Veo-on-Runway 1080p duration rule, data-URI size cap.
+
+## 16 · HappyWan lip-sync (`gengoya lipsync`) — 2026-12-11
+
+### 16.1 Wire (live-proven)
+
+`POST /v1/image_to_video`, model `happywan` (or `happywan_prime`), reference mode:
+`promptImage: [{"uri": <image data URI>}]` (no `position`), `referenceAudio:
+[{"type":"audio","uri": <audio data URI>}]` (`audio/wav`, `audio/mpeg`; `mp4`, `flac`, `aac`
+accepted by name but only the first two were run), `promptText` naming "Image 1" / "Audio 1",
+integer `duration`, `ratio` such as `480:854`. Schema limits: duration 2-45; each reference
+audio 2-45 s, total <= 45 s; reference mode cannot mix with keyframes. Price per second,
+480p/720p/1080p: happywan 5/10/20 credits, happywan_prime 6.8/14/28.
+
+### 16.2 Runs (beagle photo 1440x2560, `03-persyk.wav` 3.58 s 24 kHz mono)
+
+| Settings | Wall | Credits | Output |
+|---|---|---|---|
+| 480p 9:16, 4 s (coordinator, curl) | 223 s | 20 | 480x854 mp4, audio |
+| 720p 9:16, 4 s, `gengoya lipsync --keep-audio` | 200 s | 40 | 720x1280 h264, aac 24 kHz mono |
+
+A dog face lip-syncs fine. One speaker of two via `--prompt`: not tried.
+
+### 16.3 The clip's audio is not the input
+
+Waveform correlation between the clip's audio and the input is 0.06: HappyWan re-voices the
+line. Only the loudness envelope follows it (the mouth is driven by that envelope). Offsets of the
+clip's envelope against the input line, best single lag over +-1.5 s:
+
+| Clip | Best lag | Envelope corr | Speech onset / end vs input |
+|---|---|---|---|
+| happywan 480p (first run) | +330 ms | 0.39 | 0 / +700 ms |
+| seedance-class clip | +530 ms | 0.60 | +220 / +510 ms |
+| happywan 720p (this run) | +610 ms | 0.76 (neighbours at +-50 ms: 0.51 / 0.53) | -10 / +600 ms |
+
+The speech spans 3.2 s in the input and 3.8-3.9 s in the clip, so the model speaks about
+15-20% slower and a single offset cannot fit both ends. `--keep-audio` still uses one offset
+(the spec). A time-stretch of the original (`atempo`) would fit better and alter the voice
+speed; undecided.
+
+### 16.4 Confidence rule (why it is not "corr >= x")
+
+On synthetic speech-like bursts, unrelated 4 s pairs reach envelope correlations of 0.3-0.6
+(median peak 0.33, p95 0.53), so a bare threshold either accepts noise or rejects real clips.
+First rule: corr >= 0.30 and the lag must agree with the speech onset (+-50 ms) and end
+(+-80 ms). It rejected the real 0.76 clip, whose first ~600 ms hold sound that is not the
+line. Current rule: corr >= 0.65, or corr >= 0.30 with onset and end agreement; a peak within
+30 ms of the +-1000 ms window edge is refused. Synthetic check: about 5% of unrelated pairs
+pass, about 90% of re-voiced copies are found at the right lag. Real-clip evidence is three
+points; revisit when more clips exist.
+
+### 16.5 Still open
+
+- Data-URI size limit for long (45 s) audio and large images.
+- One speaker of two steered by `--prompt`.
+- `mp4`/`flac`/`aac` audio inputs (mime by extension) not run live.
+- Whether a stretch of the original beats a single offset by eye.
+

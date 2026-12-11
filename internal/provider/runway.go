@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -124,6 +125,29 @@ func runwayDataURI(data []byte, name string) string {
 	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)
 }
 
+type runwayAudio struct {
+	Type string `json:"type"`
+	URI  string `json:"uri"`
+}
+
+// RunwayAudioMime maps an audio file name to the MIME type of its data URI, or
+// "" for a type Runway is not known to take (wav, mp3, m4a, flac, aac).
+func RunwayAudioMime(name string) string {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".wav":
+		return "audio/wav"
+	case ".mp3":
+		return "audio/mpeg"
+	case ".m4a":
+		return "audio/mp4"
+	case ".flac":
+		return "audio/flac"
+	case ".aac":
+		return "audio/aac"
+	}
+	return ""
+}
+
 func hasString(list []string, v string) bool {
 	for _, s := range list {
 		if s == v {
@@ -164,7 +188,7 @@ func BuildRunwayRequest(r VideoRequest) (RunwayCall, error) {
 		return RunwayCall{}, fmt.Errorf("%s: --negative is not supported by %s (Runway's Veo models take it); put the negation in the prompt", who, name)
 	}
 
-	hasImage, hasLast, nRefs := len(r.Image) > 0, len(r.LastFrame) > 0, len(r.RefImages)
+	hasImage, hasLast, nRefs, nAudio := len(r.Image) > 0, len(r.LastFrame) > 0, len(r.RefImages), len(r.RefAudio)
 	if hasLast && !hasImage {
 		return RunwayCall{}, fmt.Errorf("%s: --last-frame requires --image (first frame)", who)
 	}
@@ -180,6 +204,21 @@ func BuildRunwayRequest(r VideoRequest) (RunwayCall, error) {
 		}
 		if m.RefField == registry.RefFieldPromptImage && hasImage {
 			return RunwayCall{}, fmt.Errorf("%s: --ref cannot be combined with --image/--last-frame on %s: reference images and keyframes are separate modes", who, name)
+		}
+	}
+
+	if nAudio > 0 {
+		if !m.AudioRef {
+			return RunwayCall{}, fmt.Errorf("%s: %s does not take an audio reference (lip-sync models only: happywan, happywan-prime)", who, name)
+		}
+		if hasImage || hasLast {
+			return RunwayCall{}, fmt.Errorf("%s: an audio reference needs reference mode; keyframes (first/last frame) cannot carry it", who)
+		}
+		if nRefs == 0 {
+			return RunwayCall{}, fmt.Errorf("%s: an audio reference needs a reference image (the character who speaks)", who)
+		}
+		if nAudio > 10 {
+			return RunwayCall{}, fmt.Errorf("%s: at most 10 audio references, got %d", who, nAudio)
 		}
 	}
 
@@ -202,6 +241,22 @@ func BuildRunwayRequest(r VideoRequest) (RunwayCall, error) {
 			n = r.RefImageNames[i]
 		}
 		refs = append(refs, runwayImage{URI: runwayDataURI(ref, n)})
+	}
+
+	if nAudio > 0 {
+		audio := make([]runwayAudio, 0, nAudio)
+		for i, a := range r.RefAudio {
+			n := ""
+			if i < len(r.RefAudioNames) {
+				n = r.RefAudioNames[i]
+			}
+			mime := RunwayAudioMime(n)
+			if mime == "" {
+				return RunwayCall{}, fmt.Errorf("%s: unsupported audio file %q: use wav, mp3, m4a, flac or aac", who, n)
+			}
+			audio = append(audio, runwayAudio{Type: "audio", URI: "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(a)})
+		}
+		body["referenceAudio"] = audio
 	}
 
 	path := runwayPathText
