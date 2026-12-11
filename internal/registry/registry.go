@@ -3,6 +3,7 @@ package registry
 import (
 	_ "embed"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -32,7 +33,7 @@ const (
 
 // Model describes one registry alias.
 type Model struct {
-	Provider      string   `json:"provider"`        // "openai" | "gemini"
+	Provider      string   `json:"provider"`        // "openai" | "gemini" | "runway"
 	Kind          string   `json:"kind"`            // "image" (default) | "video"
 	APIID         string   `json:"api_id"`          // exact string sent to the provider
 	Ops           []string `json:"ops"`             // "generate", "edit", "video"
@@ -54,6 +55,16 @@ type Model struct {
 	RefRequiresDuration  string             `json:"ref_requires_duration,omitempty"`  // duration forced when --ref is used
 	MaxRefImages         int                `json:"max_ref_images,omitempty"`         // cap on --ref count
 	PricePerSec          map[string]float64 `json:"price_per_sec,omitempty"`          // resolution → USD per output second
+	MinCost              float64            `json:"min_cost,omitempty"`               // USD floor per generation (Runway minimum charges)
+
+	// Runway wire mapping (provider: runway, kind: video). The same data drives
+	// request building and the pre-call checks; nothing here is a Go constant.
+	Ratios         map[string]map[string]string `json:"ratios,omitempty"`          // resolution → aspect → ratio string sent as `ratio`
+	FrameRatios    map[string]string            `json:"frame_ratios,omitempty"`    // resolution → ratio when a first frame is given (output follows the frame's aspect, e.g. auto_720p)
+	ImagePositions []string                     `json:"image_positions,omitempty"` // positions a promptImage entry accepts (first, last); empty = bare first-frame string only
+	RefField       string                       `json:"ref_field,omitempty"`       // where --ref goes: "promptImage" (entries without position) | "references"; empty = no reference images
+	NegativePrompt bool                         `json:"negative_prompt,omitempty"` // the schema has negativePrompt
+	AudioRef       bool                         `json:"audio_ref,omitempty"`       // the schema has referenceAudio (lip-sync); its allowed audio length equals the durations range
 
 	// Music-only fields (kind: music). Max reference images reuses MaxRefImages.
 	PricePerSong float64  `json:"price_per_song,omitempty"` // flat USD per generated song/clip
@@ -90,6 +101,14 @@ type fileModel struct {
 	RefRequiresDuration  string             `yaml:"ref_requires_duration"`
 	MaxRefImages         int                `yaml:"max_ref_images"`
 	PricePerSec          map[string]float64 `yaml:"price_per_sec"`
+	MinCost              float64            `yaml:"min_cost"`
+
+	Ratios         map[string]map[string]string `yaml:"ratios"`
+	FrameRatios    map[string]string            `yaml:"frame_ratios"`
+	ImagePositions []string                     `yaml:"image_positions"`
+	RefField       string                       `yaml:"ref_field"`
+	NegativePrompt bool                         `yaml:"negative_prompt"`
+	AudioRef       bool                         `yaml:"audio_ref"`
 
 	PricePerSong float64  `yaml:"price_per_song"`
 	Formats      []string `yaml:"formats"`
@@ -105,6 +124,7 @@ type fileModel struct {
 type fileRegistry struct {
 	Defaults       map[string]string    `yaml:"defaults"`
 	VideoDefaults  map[string]string    `yaml:"video_defaults"`
+	LipsyncDefault map[string]string    `yaml:"lipsync_defaults"`
 	MusicDefaults  map[string]string    `yaml:"music_defaults"`
 	SpeechDefaults map[string]string    `yaml:"speech_defaults"`
 	Models         map[string]fileModel `yaml:"models"`
@@ -114,6 +134,7 @@ type fileRegistry struct {
 type Registry struct {
 	defaults      map[string]string
 	videoDefaults map[string]string
+	lipsyncDef    map[string]string
 	kindDefaults  map[string]map[string]string // music | speech → provider → alias
 	models        map[string]Model
 }
@@ -145,6 +166,7 @@ func Parse(data []byte) (*Registry, error) {
 	r := &Registry{
 		defaults:      fr.Defaults,
 		videoDefaults: fr.VideoDefaults,
+		lipsyncDef:    fr.LipsyncDefault,
 		kindDefaults: map[string]map[string]string{
 			KindMusic:  fr.MusicDefaults,
 			KindSpeech: fr.SpeechDefaults,
@@ -192,6 +214,14 @@ func Parse(data []byte) (*Registry, error) {
 			RefRequiresDuration:  m.RefRequiresDuration,
 			MaxRefImages:         m.MaxRefImages,
 			PricePerSec:          m.PricePerSec,
+			MinCost:              m.MinCost,
+
+			Ratios:         m.Ratios,
+			FrameRatios:    m.FrameRatios,
+			ImagePositions: m.ImagePositions,
+			RefField:       m.RefField,
+			NegativePrompt: m.NegativePrompt,
+			AudioRef:       m.AudioRef,
 
 			PricePerSong: m.PricePerSong,
 			Formats:      m.Formats,
@@ -223,6 +253,42 @@ func (r *Registry) DefaultFor(provider string) (string, bool) {
 func (r *Registry) DefaultVideoFor(provider string) (string, bool) {
 	alias, ok := r.videoDefaults[provider]
 	return alias, ok
+}
+
+// DefaultLipsyncFor returns the default `gengoya lipsync` alias for a provider.
+func (r *Registry) DefaultLipsyncFor(provider string) (string, bool) {
+	alias, ok := r.lipsyncDef[provider]
+	return alias, ok
+}
+
+// LipsyncProviders lists providers that declare a lipsync default, sorted.
+func (r *Registry) LipsyncProviders() []string {
+	out := make([]string, 0, len(r.lipsyncDef))
+	for p := range r.lipsyncDef {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// DurationRange returns the smallest and largest integer in the model's
+// durations list (ok=false when it has none). For audio-reference models this
+// is also the allowed length of the reference audio.
+func DurationRange(m Model) (lo, hi int, ok bool) {
+	for _, d := range m.Durations {
+		n, err := strconv.Atoi(strings.TrimSpace(d))
+		if err != nil {
+			continue
+		}
+		if !ok || n < lo {
+			lo = n
+		}
+		if !ok || n > hi {
+			hi = n
+		}
+		ok = true
+	}
+	return lo, hi, ok
 }
 
 // DefaultKindFor returns the default alias for a music or speech provider.
@@ -521,13 +587,47 @@ func VideoPricePerSec(m Model, res string) float64 {
 	return max
 }
 
-// EstimateVideoCost returns duration_seconds * price_per_sec(resolution).
+// EstimateVideoCost returns duration_seconds * price_per_sec(resolution),
+// floored at the model's min_cost (Runway charges a minimum per generation).
 func EstimateVideoCost(m Model, res, dur string) float64 {
 	secs, err := strconv.ParseFloat(strings.TrimSpace(dur), 64)
 	if err != nil || secs <= 0 {
 		return 0
 	}
-	return secs * VideoPricePerSec(m, res)
+	return math.Max(secs*VideoPricePerSec(m, res), m.MinCost)
+}
+
+// Where --ref images go on the Runway wire (Model.RefField).
+const (
+	RefFieldPromptImage = "promptImage"
+	RefFieldReferences  = "references"
+)
+
+// VideoRatio returns the Runway `ratio` string for a resolution and aspect.
+// With a first frame (framed) and a frame_ratios entry for the resolution the
+// output follows the frame's aspect: that entry wins, the aspect is ignored and
+// followsFrame is true. Otherwise ratios[resolution][aspect] is used, and a
+// missing pair is an error naming what is available.
+func VideoRatio(m Model, res, aspect string, framed bool) (ratio string, followsFrame bool, err error) {
+	res = strings.ToLower(res)
+	if framed {
+		if r, ok := m.FrameRatios[res]; ok && r != "" {
+			return r, true, nil
+		}
+	}
+	byAspect, ok := m.Ratios[res]
+	if !ok {
+		return "", false, fmt.Errorf("model %q has no ratio mapping for resolution %q", m.APIID, res)
+	}
+	if r, ok := byAspect[aspect]; ok && r != "" {
+		return r, false, nil
+	}
+	have := make([]string, 0, len(byAspect))
+	for a := range byAspect {
+		have = append(have, a)
+	}
+	sort.Strings(have)
+	return "", false, fmt.Errorf("model %q has no ratio for aspect %q at %s; available: %s", m.APIID, aspect, res, strings.Join(have, ", "))
 }
 
 // IsMusic reports whether the model produces music.

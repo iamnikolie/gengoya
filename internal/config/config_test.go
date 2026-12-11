@@ -62,6 +62,19 @@ func TestAPIKeyEnvFallback(t *testing.T) {
 	assert.Equal(t, "sk-from-file", cfg.APIKey("openai"))
 }
 
+func TestRunwayAPIKey(t *testing.T) {
+	t.Setenv("RUNWAYML_API_SECRET", "key_from_env")
+	cfg := &Config{DefaultProvider: "gemini", Providers: map[string]ProviderKeys{}}
+	assert.Equal(t, "key_from_env", cfg.APIKey("runway"))
+
+	cfg.Providers["runway"] = ProviderKeys{APIKey: "key_from_file"}
+	assert.Equal(t, "key_from_file", cfg.APIKey("runway"), "config file wins over env")
+
+	t.Setenv("RUNWAYML_API_SECRET", "")
+	assert.Equal(t, "", (&Config{}).APIKey("runway"))
+	assert.Equal(t, "", (&Config{}).APIKey("nope"))
+}
+
 func TestValidate(t *testing.T) {
 	assert.Error(t, (&Config{}).Validate())
 	assert.NoError(t, (&Config{DefaultProvider: "openai"}).Validate())

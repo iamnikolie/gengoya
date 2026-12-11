@@ -110,6 +110,8 @@ Run 'gengoya skill' for the full agent reference.`,
 		switch kind := cmd.Annotations["kind"]; kind {
 		case "video":
 			sel, err = resolveVideoModelProvider(reg, cfg, modelFlag, providerFlag)
+		case "lipsync":
+			sel, err = resolveLipsyncModelProvider(reg, modelFlag, providerFlag)
 		case registry.KindMusic, registry.KindSpeech:
 			sel, err = resolveKindModelProvider(reg, cfg, kind, modelFlag, providerFlag)
 		default:
@@ -169,9 +171,12 @@ Run 'gengoya skill' for the full agent reference.`,
 
 // videoProviderFor builds the video provider for a provider name, resolving its
 // key from the profile. `jobs status/fetch` call it with the provider recorded
-// in the job — which need not be the one the current flags would select.
+// in the job — which need not be the one the current flags would select — so a
+// job routes to its own API whatever the profile default is.
 func videoProviderFor(name string) (provider.VideoProvider, error) {
-	if name != "gemini" {
+	switch name {
+	case "gemini", "runway":
+	default:
 		// Job records from before kie.ai was removed still name it.
 		return nil, fmt.Errorf("provider %q has no video support in this version (kie.ai was removed); a job created with it cannot be polled or fetched here", name)
 	}
@@ -184,6 +189,9 @@ func videoProviderFor(name string) (provider.VideoProvider, error) {
 		httpClient.Verbose = verbose
 	}
 	httpClient.AddSecret(key)
+	if name == "runway" {
+		return provider.NewRunway(key, httpClient), nil
+	}
 	return provider.NewGeminiVideo(key, httpClient), nil
 }
 
@@ -196,7 +204,7 @@ func Execute() {
 
 func init() {
 	rootCmd.PersistentFlags().StringVar(&profile, "config", os.Getenv("GENGOYA_CONFIG"), "profile to use (subdirectory of ~/.gengoya/)")
-	rootCmd.PersistentFlags().StringVar(&providerFlag, "provider", "", "provider override: openai|gemini")
+	rootCmd.PersistentFlags().StringVar(&providerFlag, "provider", "", "provider override: openai|gemini|runway (video only)")
 	rootCmd.PersistentFlags().StringVar(&modelFlag, "model", "", "registry model alias (infers provider)")
 	rootCmd.PersistentFlags().StringVar(&outDir, "out", ".", "output directory")
 	rootCmd.PersistentFlags().StringVar(&nameBase, "name", "", "output basename (no extension)")

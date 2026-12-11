@@ -35,6 +35,11 @@ type VideoRequest struct {
 	RefImages     [][]byte
 	RefImageNames []string
 
+	// RefAudio is the audio reference for lip-sync (Runway HappyWan,
+	// registry audio_ref): the character speaks it. Needs a reference image.
+	RefAudio      [][]byte
+	RefAudioNames []string
+
 	// Omni stateful editing: an interaction id to continue from, or the bytes
 	// of a local video (<=10s) to edit/extend. Veo rejects both.
 	PreviousInteraction string
@@ -78,6 +83,21 @@ type VideoOperation struct {
 	// means "use the registry estimate".
 	CostUSD    float64
 	CostSource string
+}
+
+// CheckVideoRequest builds r's start body for its model without sending it, so
+// a refused flag combination fails before the cost prompt and any network call.
+func CheckVideoRequest(r VideoRequest) error {
+	var err error
+	switch {
+	case r.Model.Provider == "runway":
+		_, err = BuildRunwayRequest(r)
+	case IsOmniModel(r.Model.APIID):
+		_, err = BuildOmniRequest(r)
+	default:
+		_, err = BuildVeoRequest(r)
+	}
+	return err
 }
 
 // VideoProvider starts, polls and downloads long-running video jobs.
@@ -444,9 +464,13 @@ func downloadVideo(ctx context.Context, hc *client.Client, apiKey, who, uri, bas
 	if err != nil {
 		return Video{}, fmt.Errorf("provider.%s.Download: %w", who, err)
 	}
-	data, contentType, err := hc.DoBinary(ctx, http.MethodGet, dl, map[string]string{
-		"x-goog-api-key": apiKey,
-	})
+	return fetchVideo(ctx, hc, who, dl, uri, map[string]string{"x-goog-api-key": apiKey})
+}
+
+// fetchVideo GETs dl with headers (nil = none, for credential-free CDN URLs) and
+// checks the body is a video.
+func fetchVideo(ctx context.Context, hc *client.Client, who, dl, uri string, headers map[string]string) (Video, error) {
+	data, contentType, err := hc.DoBinary(ctx, http.MethodGet, dl, headers)
 	if err != nil {
 		return Video{}, fmt.Errorf("provider.%s.Download: %w", who, err)
 	}

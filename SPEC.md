@@ -783,3 +783,76 @@ internal/registry            KindMusic/KindSpeech, DefaultKindFor, EstimateSpeec
 Voice design / replication / `GET /voices` listing command, streaming TTS, long text
 chunking (input cap 8192 tokens), `mulaw`/`alaw` formats, Lyria WAV/48 kHz,
 `--seed`/`--negative` (no API), Lyria RealTime (WebSocket; out of scope).
+
+## 15 · Video (phase 3 — Runway Dev)
+
+Shipped 2026-12-11, **not live-verified** (0 credits). Supersedes §12.1 items 1 and 4
+("Gemini only", "aggregators out of scope"): Runway Dev is the aggregator behind the
+`VideoProvider` seam. Details and schema findings: RESEARCH §15; gotchas: CLAUDE.md.
+
+### 15.1 Decisions
+
+1. Provider `runway`; key `providers.runway.api_key`, env `RUNWAYML_API_SECRET`
+   (`config show` lists it masked, `config init` asks for it). Video only.
+2. Models are registry data: `seedance-2.5`, `seedance-2.5-flash`, `kling-4`,
+   `kling-4-flash`, `wan-3`, `veo-3.1`, `veo-3.1-fast`. `--model` infers the provider; the
+   video default stays `omni-flash`; `--provider runway` uses `video_defaults.runway`
+   (`seedance-2.5-flash`). Default resolution 720p everywhere; default duration 5 where
+   allowed, else the smallest allowed.
+3. Operation `runway/tasks/<uuid>`; job id = the uuid. `jobs status|fetch` build the
+   provider from the provider recorded on the job. `--detach` works (tasks are fetchable
+   with the key).
+4. Cost: estimate `max(duration × price_per_sec, min_cost)`; after success the real
+   `cost.credits / 100` with `cost_source: "usage"`. The $1 video guard is unchanged.
+
+### 15.2 Request mapping
+
+| Flag | Wire |
+|---|---|
+| none of `--image`/`--ref` | `POST /v1/text_to_video` |
+| `--image` | `POST /v1/image_to_video`, `promptImage` first frame (`[{uri,position:first}]`; Kling 4: bare string) |
+| `--last-frame` | second entry `position: last`; only models whose `image_positions` has `last` |
+| `--ref` | `ref_field`: `promptImage` entries without position (Seedance, Wan; not with `--image`) or `references` (Kling; `text_to_video` when there is no first frame); none → error |
+| `--negative` | `negativePrompt` where `negative_prompt: true` (Veo), else error |
+| `--resolution` + `--aspect` | `ratio` from `ratios[res][aspect]`; with a first frame `frame_ratios[res]` (`auto_*`) when the model has it |
+| `--duration` | `duration` (integer) |
+| `--person`, `--edit`, `--delivery` | error (Gemini only) |
+
+All refusals are raised by `BuildRunwayRequest` before the cost prompt
+(`provider.CheckVideoRequest`).
+
+### 15.3 Registry fields (extends §12.4)
+
+`ratios` (resolution → aspect → ratio string), `frame_ratios` (resolution → ratio when a
+first frame fixes the aspect), `image_positions`, `ref_field` (`promptImage` |
+`references`), `negative_prompt`, `min_cost` (USD floor per generation).
+
+### 15.4 Not done
+
+Video/audio references and input-video billing, `draft` / `draftTaskId`, `seed`, `audio`
+toggle, `outputFormat`, Kling `hdr`, Kling 4 `4k` (no price), `jobs` on a bare
+`runway/tasks/<uuid>` without a local record, cancelling a task (`DELETE /v1/tasks/{id}`),
+a first paid run.
+
+## 16 · Lip-sync (`gengoya lipsync`) — 2026-12-11
+
+Audio-driven talking clips on Runway HappyWan; research and live numbers in RESEARCH §16.
+
+1. Command `gengoya lipsync --image F --audio A [--prompt T] [--model happywan|happywan-prime]
+   [--aspect 9:16|16:9|1:1] [--resolution 480p|720p|1080p] [--keep-audio]` plus the `video`
+   flags (`--detach`, `--poll-interval`, `--timeout`, `--poster-frames`, `--out`, `--name`,
+   `--json`, `--yes`). Output contract identical to `video`; `--json` gains `audio`
+   (`original` | `model`) and `audio_offset_ms`.
+2. Registry: models carry `audio_ref: true`; `lipsync_defaults.<provider>` names the default
+   (`happywan`). Defaults: 720p, 9:16. Audio length limits = the model's `durations` range
+   (2-45); clip duration = `ceil(audio seconds)`. WAV length from the header, other formats
+   via ffprobe. Audio formats: wav, mp3, m4a, flac, aac.
+3. Wire: reference mode (`promptImage` entries without `position`, `referenceAudio` data
+   URIs); not combinable with keyframes. Prompt = built-in template + `--prompt`.
+4. `--keep-audio`: after download (also at `jobs fetch`, from the job record), mux the original
+   audio onto the copied video stream at the offset found by `internal/lipsync` (envelope
+   cross-correlation, +-1000 ms, trust rule in RESEARCH §16.4); any failure keeps the model's
+   audio and says so on stderr.
+5. Not done: time-stretching the original to the model's pace, mouth-motion-based alignment,
+   several audio references, `--image` keyframe lip-sync.
+

@@ -3,12 +3,17 @@
 # price_*_in/out are USD per 1M tokens for OpenAI usage-based cost (rough).
 # kind: video models are billed per output second: price_per_sec[resolution] in USD.
 defaults:
-  openai: gpt-image-2.5-flare
-  gemini: nano-banana-2
+  openai: gpt-image-2.6-flare
+  gemini: nano-banana-3
 
 # Default model for `gengoya video`, per provider.
 video_defaults:
-  gemini: veo-3.1-fast
+  gemini: omni-flash
+  runway: seedance-2.5-flash
+
+# Default model for `gengoya lipsync`, per provider (models with audio_ref: true).
+lipsync_defaults:
+  runway: happywan
 
 # Defaults for `gengoya music` and `gengoya speak`, per provider.
 music_defaults:
@@ -18,12 +23,38 @@ speech_defaults:
 
 models:
   # ---------- OpenAI (Image API: /v1/images/generations, /v1/images/edits) ----------
-  # Verified live 2026-09-16. The 2.5 pair (flare/sunburst) adds xhigh + max on
-  # top of low/medium/high; every earlier GPT Image model stops at high. Both 2.5
-  # models share one output-token table and one token price, so the same quality
-  # costs the same on either — they differ in latency and edit precision, not $.
+  # Re-verified live 2026-12-11 against /v1/models: gpt-image-1, -1-mini and -1.5
+  # are no longer served and were dropped. The 2.6 pair (2026-11-04) keeps the 2.5
+  # token prices and quality steps (low..max) and is ~50% faster; flare is the
+  # default. The 2.x models share one output-token table and one token price,
+  # so the same quality costs the same on any of them — they differ in latency
+  # and edit precision, not $.
   # NB: the API's quality-enum error string still reads "low, medium, high, auto"
   # on every model; it is stale, xhigh/max are accepted. Trust the docs table.
+  gpt-image-2.6-flare:
+    provider: openai
+    api_id: gpt-image-2.6-flare
+    ops: [generate, edit]
+    size_mode: flexible
+    sizes: [auto, 1024x1024, 1536x1024, 1024x1536, 2048x2048, 2048x1152, 3840x2160, 2160x3840]
+    qualities: [auto, low, medium, high, xhigh, max]
+    price_note: "fast flagship; 1K low $0.025 / med $0.043 / high $0.053 / xhigh $0.094 / max $0.211"
+    price_per_img: 0.053
+    price_text_in: 5.0
+    price_image_in: 8.0
+    price_image_out: 30.0
+  gpt-image-2.6-sunburst:
+    provider: openai
+    api_id: gpt-image-2.6-sunburst
+    ops: [generate, edit]
+    size_mode: flexible
+    sizes: [auto, 1024x1024, 1536x1024, 1024x1536, 2048x2048, 2048x1152, 3840x2160, 2160x3840]
+    qualities: [auto, low, medium, high, xhigh, max]
+    price_note: "top edit precision/consistency; same $/token as flare, slower"
+    price_per_img: 0.053
+    price_text_in: 5.0
+    price_image_in: 8.0
+    price_image_out: 30.0
   gpt-image-2.5-flare:
     provider: openai
     api_id: gpt-image-2.5-flare
@@ -31,7 +62,7 @@ models:
     size_mode: flexible
     sizes: [auto, 1024x1024, 1536x1024, 1024x1536, 2048x2048, 2048x1152, 3840x2160, 2160x3840]
     qualities: [auto, low, medium, high, xhigh, max]
-    price_note: "fast flagship; 1K low $0.006 / med $0.013 / high $0.053 / xhigh $0.094 / max $0.211"
+    price_note: "prev fast flagship; 1K low $0.006 / med $0.013 / high $0.053 / xhigh $0.094 / max $0.211"
     price_per_img: 0.053
     price_text_in: 5.0
     price_image_in: 8.0
@@ -43,7 +74,7 @@ models:
     size_mode: flexible
     sizes: [auto, 1024x1024, 1536x1024, 1024x1536, 2048x2048, 2048x1152, 3840x2160, 2160x3840]
     qualities: [auto, low, medium, high, xhigh, max]
-    price_note: "top edit precision; same $/token as flare, slower"
+    price_note: "prev edit-precision model; same $/token as flare"
     price_per_img: 0.053
     price_text_in: 5.0
     price_image_in: 8.0
@@ -60,48 +91,35 @@ models:
     price_text_in: 5.0
     price_image_in: 8.0
     price_image_out: 30.0
-  gpt-image-1.5:
-    provider: openai
-    api_id: gpt-image-1.5
-    ops: [generate, edit]
-    size_mode: enum
-    sizes: [auto, 1024x1024, 1536x1024, 1024x1536]
-    qualities: [auto, low, medium, high]
-    price_note: "older flagship"
-    price_per_img: 0.04
-    price_text_in: 5.0
-    price_image_in: 8.0
-    price_image_out: 32.0
-  gpt-image-1:
-    provider: openai
-    api_id: gpt-image-1
-    ops: [generate, edit]
-    size_mode: enum
-    sizes: [auto, 1024x1024, 1536x1024, 1024x1536]
-    qualities: [auto, low, medium, high]
-    price_note: "older"
-    price_per_img: 0.04
-    price_text_in: 5.0
-    price_image_in: 10.0
-    price_image_out: 40.0
-  gpt-image-1-mini:
-    provider: openai
-    api_id: gpt-image-1-mini
-    ops: [generate, edit]
-    size_mode: enum
-    sizes: [auto, 1024x1024, 1536x1024, 1024x1536]
-    qualities: [auto, low, medium, high]
-    price_note: "cheap/fast"
-    price_per_img: 0.01
-    price_text_in: 2.0
-    price_image_in: 2.5
-    price_image_out: 8.0
 
   # ---------- Gemini (Nano Banana; generateContent + imageConfig) ----------
-  # Verified live 2026-09-16 against ListModels: the Nano Banana 2 and Nano Banana
-  # Pro previews have gone GA, so the api_ids below dropped their -preview suffix.
-  # The -preview ids are still served, but they are the ones that get retired.
+  # Re-verified live 2026-12-11 against ListModels. Nano Banana 3 (2026-12-08) and
+  # 2.1 (2026-10-06) are both Gemini 3.6 Flash based, same token price ($30/1M
+  # image out: 1K $0.0336 / 2K $0.0504 / 4K $0.113) — cheaper than Nano Banana 2.
+  # NB3 is the Gemini default. NB3's 8K tier (upscale, $0.34) is not wired.
   # price_per_img is the 1K rate; bigger image_sizes cost more (see price_note).
+  nano-banana-3:
+    provider: gemini
+    api_id: gemini-nano-banana-3
+    ops: [generate, edit]
+    size_mode: gemini
+    sizes: [auto, 1024x1024, 1536x1024, 1024x1536, 2048x2048, 2048x1152, 3840x2160, 1K, 2K, 4K]
+    image_sizes: [1K, 2K, 4K]
+    aspect_ratios: ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"]
+    qualities: []
+    price_note: "newest default; 1K $0.034 / 2K $0.050 / 4K $0.113 per img"
+    price_per_img: 0.0336
+  nano-banana-2.1:
+    provider: gemini
+    api_id: gemini-nano-banana-2.1
+    ops: [generate, edit]
+    size_mode: gemini
+    sizes: [auto, 1024x1024, 1536x1024, 1024x1536, 2048x2048, 2048x1152, 3840x2160, 1K, 2K, 4K]
+    image_sizes: [1K, 2K, 4K]
+    aspect_ratios: ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"]
+    qualities: []
+    price_note: "prev workhorse; same price as nano-banana-3"
+    price_per_img: 0.0336
   nano-banana-2:
     provider: gemini
     api_id: gemini-3.1-flash-image
@@ -111,7 +129,7 @@ models:
     image_sizes: [512, 1K, 2K, 4K]
     aspect_ratios: ["1:1", "1:4", "1:8", "2:3", "3:2", "3:4", "4:1", "4:3", "4:5", "5:4", "8:1", "9:16", "16:9", "21:9"]
     qualities: []
-    price_note: "0.5K $0.045 / 1K $0.067 / 2K $0.101 / 4K $0.151 per img"
+    price_note: "older; 0.5K $0.045 / 1K $0.067 / 2K $0.101 / 4K $0.151 per img"
     price_per_img: 0.067
   nano-banana-pro:
     provider: gemini
@@ -147,87 +165,260 @@ models:
     price_note: "legacy"
     price_per_img: 0.039
 
-  # ---------- Gemini video (Veo; :predictLongRunning + operation polling) ----------
-  # Verified live 2026-08-02: only the 3.1 family is served — veo-2 / veo-3 were
-  # shut down 2026-06-30. Audio is generated with the video at no extra charge.
-  # First entry of resolutions/durations is the default when the flag is omitted.
-  veo-3.1:
-    provider: gemini
-    kind: video
-    api_id: veo-3.1-generate-preview
-    ops: [video]
-    resolutions: [720p, 1080p, 4k]
-    durations: ["8", "6", "4"]
-    aspect_ratios: ["16:9", "9:16"]
-    duration_by_resolution:
-      1080p: "8"
-      4k: "8"
-    ref_requires_duration: "8"
-    max_ref_images: 3
-    price_note: "$0.40/s 720p+1080p, $0.60/s 4k; audio incl."
-    price_per_sec:
-      720p: 0.40
-      1080p: 0.40
-      4k: 0.60
-  veo-3.1-fast:
-    provider: gemini
-    kind: video
-    api_id: veo-3.1-fast-generate-preview
-    ops: [video]
-    resolutions: [720p, 1080p, 4k]
-    durations: ["8", "6", "4"]
-    aspect_ratios: ["16:9", "9:16"]
-    duration_by_resolution:
-      1080p: "8"
-      4k: "8"
-    ref_requires_duration: "8"
-    max_ref_images: 3
-    price_note: "$0.10/s 720p, $0.12/s 1080p, $0.30/s 4k; audio incl."
-    price_per_sec:
-      720p: 0.10
-      1080p: 0.12
-      4k: 0.30
-  veo-3.1-lite:
-    provider: gemini
-    kind: video
-    api_id: veo-3.1-lite-generate-preview
-    ops: [video]
-    resolutions: [720p, 1080p]
-    durations: ["8", "6", "4"]
-    aspect_ratios: ["16:9", "9:16"]
-    duration_by_resolution:
-      1080p: "8"
-    ref_requires_duration: "8"
-    max_ref_images: 3
-    price_note: "cheapest; $0.05/s 720p, $0.08/s 1080p; no 4k"
-    price_per_sec:
-      720p: 0.05
-      1080p: 0.08
+  # ---------- Gemini video ----------
+  # Veo 3.1 (veo-3.1[-fast|-lite]-generate-preview) was shut down on the Gemini
+  # API 2026-10-22 (404 since); Google names gemini-omni-1.2-flash as the
+  # replacement. Veo GA lives on Vertex/Agent Platform only (GCP project auth),
+  # which gengoya does not speak. The Veo provider code stays for that route.
 
   # ---------- Gemini Omni (Interactions API, not predictLongRunning) ----------
   # POST /v1beta/interactions; the clip comes back as base64 (or a files/ uri) in
-  # steps[]. Output is 3-10s (duration is settable as "<n>s", range verified
-  # live 2026-10-04) at 24fps with audio. Billed per token, $17.50/1M video out.
-  # Live usage 2026-10-04, video tokens per output second: 360p 1,931 (5,793/3s),
-  # 720p 5,792, 1080p 8,688 (26,064/3s) => $0.0338 / $0.1014 / $0.1520 per s.
-  # 4k was NOT run live (~$1): the price below is an unverified upper-bound guess.
-  # Per-call text/thinking tokens and input tokens add ~$0.01 on top; real cost
-  # is read from the response usage when available.
+  # steps[]. 1.2 (GA 2026-11-05) outputs 3-15s ("<n>s") at 24fps with audio, up
+  # to 6 reference images; 720p native, 1080p/4k upscaled. 1.1 routes to 1.2
+  # since 2026-12-03. Billed per token, $12/1M video out (1.1 was $17.50).
+  # Video tokens per output second (live 2026-10-04): 360p 1,931, 720p 5,792,
+  # 1080p 8,688; 4k 17,376 per the pricing footnote (never run live).
+  # Per-call text/thinking and input tokens add ~$0.01; real cost is read from
+  # the response usage when available.
   omni-flash:
     provider: gemini
     kind: video
-    api_id: gemini-omni-1.1-flash
+    api_id: gemini-omni-1.2-flash
     ops: [video]
     resolutions: ["720p", "360p", "1080p", "4k"]
-    durations: ["5", "3", "4", "6", "7", "8", "9", "10"]
+    durations: ["5", "3", "4", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"]
     aspect_ratios: ["16:9", "9:16"]
     max_ref_images: 6
-    price_note: "$0.034/s 360p, $0.101/s 720p, $0.152/s 1080p, 4k unverified (~$0.40/s); 3-10s; edit via --edit"
+    price_note: "$0.023/s 360p, $0.070/s 720p, $0.104/s 1080p, $0.209/s 4k; 3-15s; edit via --edit"
     price_per_sec:
-      360p: 0.0338
-      720p: 0.1014
-      1080p: 0.1520
-      4k: 0.40
+      360p: 0.0232
+      720p: 0.0695
+      1080p: 0.1043
+      4k: 0.2085
+
+  # ---------- Runway Dev (api.dev.runwayml.com; POST /v1/text_to_video | /v1/image_to_video) ----------
+  # NOT live-verified: the account had 0 credits when this was written (2026-12-11).
+  # Everything below comes from Runway's OpenAPI reference + pricing page.
+  # 1 credit = $0.01; price_per_sec = credits/s / 100, list price. min_cost is the
+  # per-generation floor from the pricing page. Audio is left at each model's
+  # default (on) and priced with audio. Wire mapping:
+  #   ratios         resolution -> aspect -> the `ratio` string (explicit sizes)
+  #   frame_ratios   resolution -> `ratio` when a first frame is given and the output
+  #                  follows that frame's aspect (Kling 4 image_to_video only takes
+  #                  auto_*; Wan keyframe requests must use auto_*); --aspect is then moot
+  #   image_positions positions a promptImage entry accepts; empty = the first frame
+  #                  goes in as a bare string (Kling 4 documents no position shape)
+  #   ref_field      where --ref goes: promptImage (entries without position; cannot
+  #                  mix with a first/last frame) or references; empty = no refs
+  #   negative_prompt the schema has negativePrompt (Veo only)
+  # Durations are the schema's enum/range with 5 first (the default) where allowed.
+  # Seedance 2.5 duration: 4-30 s, live-verified 2026-12-11 (API 400 says >=4, <=30).
+  seedance-2.5:
+    provider: runway
+    kind: video
+    api_id: seedance2_5
+    ops: [video]
+    resolutions: ["720p", "480p", "1080p", "4k"]
+    durations: ["5", "4", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30"]
+    aspect_ratios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"]
+    max_ref_images: 30
+    image_positions: [first, last]
+    ref_field: promptImage
+    min_cost: 0.80
+    price_note: "Runway; $0.20/s 480p, $0.30/s 720p, $0.68/s 1080p, $1.10/s 4k incl. audio; min $0.80/clip; 4-30s; first/last frame, refs"
+    price_per_sec:
+      480p: 0.20
+      720p: 0.30
+      1080p: 0.68
+      4k: 1.10
+    ratios:
+      480p: {"16:9": "854:480", "9:16": "480:854", "1:1": "640:640", "4:3": "752:560", "3:4": "560:752", "21:9": "992:432"}
+      720p: {"16:9": "1280:720", "9:16": "720:1280", "1:1": "960:960", "4:3": "1112:834", "3:4": "834:1112", "21:9": "1470:630"}
+      1080p: {"16:9": "1920:1080", "9:16": "1080:1920", "1:1": "1440:1440", "4:3": "1664:1248", "3:4": "1248:1664", "21:9": "2206:946"}
+      4k: {"16:9": "3840:2160", "9:16": "2160:3840", "1:1": "3840:3840", "4:3": "3840:2880", "3:4": "2880:3840", "21:9": "3840:1646"}
+  seedance-2.5-flash:
+    provider: runway
+    kind: video
+    api_id: seedance2_5_flash
+    ops: [video]
+    resolutions: ["720p", "480p"]
+    durations: ["5", "4", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30"]
+    aspect_ratios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"]
+    max_ref_images: 10
+    image_positions: [first, last]
+    ref_field: promptImage
+    min_cost: 0.52
+    price_note: "Runway; $0.13/s 480p, $0.20/s 720p incl. audio; min $0.52/clip; 4-30s; first/last frame, refs"
+    price_per_sec:
+      480p: 0.13
+      720p: 0.20
+    ratios:
+      480p: {"16:9": "854:480", "9:16": "480:854", "1:1": "640:640", "4:3": "752:560", "3:4": "560:752", "21:9": "992:432"}
+      720p: {"16:9": "1280:720", "9:16": "720:1280", "1:1": "960:960", "4:3": "1112:834", "3:4": "834:1112", "21:9": "1470:630"}
+  # Kling 4: text_to_video takes explicit sizes, image_to_video only auto_720p|auto_1080p|auto_4k
+  # (frame_ratios). 4k (auto_4k, 3840:2160) is in the schema but Runway publishes no
+  # price for it, so it is left out until one appears. List prices (the 20 percent promo
+  # ended 2026-11-30). references: up to 10 images, frames included. --ref without --image
+  # goes through text_to_video (image_to_video requires a first frame).
+  kling-4:
+    provider: runway
+    kind: video
+    api_id: kling_4
+    ops: [video]
+    resolutions: ["720p", "1080p"]
+    durations: ["5", "3", "4", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30"]
+    aspect_ratios: ["16:9", "9:16", "1:1", "21:9"]
+    max_ref_images: 10
+    ref_field: references
+    price_note: "Runway; $0.157/s 720p, $0.235/s 1080p incl. audio (list); 3-30s; first frame (no last frame), refs"
+    price_per_sec:
+      720p: 0.157
+      1080p: 0.235
+    ratios:
+      720p: {"16:9": "1280:720", "9:16": "720:1280", "1:1": "940:940", "21:9": "1460:624"}
+      1080p: {"16:9": "1920:1080", "9:16": "1080:1920", "1:1": "1440:1440", "21:9": "2200:940"}
+    frame_ratios:
+      720p: auto_720p
+      1080p: auto_1080p
+  kling-4-flash:
+    provider: runway
+    kind: video
+    api_id: kling_4_flash
+    ops: [video]
+    resolutions: ["720p"]
+    durations: ["5", "3", "4", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20"]
+    aspect_ratios: ["16:9", "9:16", "1:1", "21:9"]
+    max_ref_images: 10
+    image_positions: [first]
+    ref_field: references
+    min_cost: 0.29
+    price_note: "Runway; $0.094/s 720p incl. audio; min $0.29/clip; 3-20s; first frame (no last frame), refs"
+    price_per_sec:
+      720p: 0.094
+    ratios:
+      720p: {"16:9": "1280:720", "9:16": "720:1280", "1:1": "960:960", "21:9": "1464:628"}
+    frame_ratios:
+      720p: auto_720p
+  # Wan 3: a request with a first frame is keyframe mode and must use auto_*; reference
+  # images (promptImage entries without position) keep the explicit sizes.
+  wan-3:
+    provider: runway
+    kind: video
+    api_id: wan3
+    ops: [video]
+    resolutions: ["720p", "480p", "1080p"]
+    durations: ["5", "2", "3", "4", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30"]
+    aspect_ratios: ["16:9", "9:16", "1:1", "4:3", "3:4"]
+    max_ref_images: 10
+    image_positions: [first, last]
+    ref_field: promptImage
+    price_note: "Runway; $0.05/s 480p, $0.10/s 720p, $0.20/s 1080p; 2-30s; first/last frame, refs"
+    price_per_sec:
+      480p: 0.05
+      720p: 0.10
+      1080p: 0.20
+    ratios:
+      480p: {"16:9": "832:480", "9:16": "480:832", "1:1": "624:624", "4:3": "720:544", "3:4": "544:720"}
+      720p: {"16:9": "1280:720", "9:16": "720:1280", "1:1": "960:960", "4:3": "1104:832", "3:4": "832:1104"}
+      1080p: {"16:9": "1920:1080", "9:16": "1080:1920", "1:1": "1440:1440", "4:3": "1648:1248", "3:4": "1248:1648"}
+    frame_ratios:
+      480p: auto_480p
+      720p: auto_720p
+      1080p: auto_1080p
+  # Veo 3.1 on Runway: ratio is required, durations are 4/6/8 (no 5), negativePrompt exists,
+  # no reference images, prompt max 1000 chars. Priced with audio; same rate at both sizes.
+  veo-3.1:
+    provider: runway
+    kind: video
+    api_id: veo3.1
+    ops: [video]
+    resolutions: ["720p", "1080p"]
+    durations: ["4", "6", "8"]
+    aspect_ratios: ["16:9", "9:16"]
+    image_positions: [first, last]
+    negative_prompt: true
+    price_note: "Runway; $0.40/s 720p+1080p incl. audio; 4/6/8s; first/last frame, --negative"
+    price_per_sec:
+      720p: 0.40
+      1080p: 0.40
+    ratios:
+      720p: {"16:9": "1280:720", "9:16": "720:1280"}
+      1080p: {"16:9": "1920:1080", "9:16": "1080:1920"}
+  veo-3.1-fast:
+    provider: runway
+    kind: video
+    api_id: veo3.1_fast
+    ops: [video]
+    resolutions: ["720p", "1080p"]
+    durations: ["4", "6", "8"]
+    aspect_ratios: ["16:9", "9:16"]
+    image_positions: [first, last]
+    negative_prompt: true
+    price_note: "Runway; $0.15/s 720p+1080p incl. audio; 4/6/8s; first/last frame, --negative"
+    price_per_sec:
+      720p: 0.15
+      1080p: 0.15
+    ratios:
+      720p: {"16:9": "1280:720", "9:16": "720:1280"}
+      1080p: {"16:9": "1920:1080", "9:16": "1080:1920"}
+
+  # HappyWan: the lip-sync models behind `gengoya lipsync`. Reference mode (promptImage
+  # entries WITHOUT position, plus referenceAudio) makes the character speak the audio;
+  # audio_ref marks the schema's referenceAudio (each clip 2-45 s, same range as durations).
+  # Live-verified 2026-12-11 for happywan: beagle frame + 3.58 s WAV, duration 4, 480:854
+  # -> SUCCEEDED in 223 s, 20 credits. The output voice is the model's re-voicing, not the
+  # input audio (see `lipsync --keep-audio`). Keyframe mode (first/last) cannot carry audio
+  # references and, as with Wan 3, follows the frame via auto_* ratios.
+  happywan:
+    provider: runway
+    kind: video
+    api_id: happywan
+    ops: [video]
+    resolutions: ["720p", "480p", "1080p"]
+    durations: ["5", "2", "3", "4", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45"]
+    aspect_ratios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"]
+    max_ref_images: 10
+    image_positions: [first, last]
+    ref_field: promptImage
+    audio_ref: true
+    price_note: "Runway lip-sync; $0.05/s 480p, $0.10/s 720p, $0.20/s 1080p; 2-45s; referenceAudio (gengoya lipsync), refs, first/last frame"
+    price_per_sec:
+      480p: 0.05
+      720p: 0.10
+      1080p: 0.20
+    ratios:
+      480p: {"16:9": "854:480", "9:16": "480:854", "1:1": "640:640", "4:3": "752:560", "3:4": "560:752", "21:9": "992:432"}
+      720p: {"16:9": "1280:720", "9:16": "720:1280", "1:1": "960:960", "4:3": "1112:834", "3:4": "834:1112", "21:9": "1470:630"}
+      1080p: {"16:9": "1920:1080", "9:16": "1080:1920", "1:1": "1440:1440", "4:3": "1664:1248", "3:4": "1248:1664", "21:9": "2206:946"}
+    frame_ratios:
+      480p: auto_480p
+      720p: auto_720p
+      1080p: auto_1080p
+  happywan-prime:
+    provider: runway
+    kind: video
+    api_id: happywan_prime
+    ops: [video]
+    resolutions: ["720p", "480p", "1080p"]
+    durations: ["5", "2", "3", "4", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45"]
+    aspect_ratios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"]
+    max_ref_images: 10
+    image_positions: [first, last]
+    ref_field: promptImage
+    audio_ref: true
+    price_note: "Runway lip-sync, prime tier; $0.068/s 480p, $0.14/s 720p, $0.28/s 1080p; 2-45s; referenceAudio (gengoya lipsync), refs, first/last frame"
+    price_per_sec:
+      480p: 0.068
+      720p: 0.14
+      1080p: 0.28
+    ratios:
+      480p: {"16:9": "854:480", "9:16": "480:854", "1:1": "640:640", "4:3": "752:560", "3:4": "560:752", "21:9": "992:432"}
+      720p: {"16:9": "1280:720", "9:16": "720:1280", "1:1": "960:960", "4:3": "1112:834", "3:4": "834:1112", "21:9": "1470:630"}
+      1080p: {"16:9": "1920:1080", "9:16": "1080:1920", "1:1": "1440:1440", "4:3": "1664:1248", "3:4": "1248:1664", "21:9": "2206:946"}
+    frame_ratios:
+      480p: auto_480p
+      720p: auto_720p
+      1080p: auto_1080p
 
   # ---------- Gemini music (Lyria; generateContent, audio inlineData) ----------
   # Verified live 2026-10-04. Billed per song, flat. Output is MP3 44.1 kHz stereo

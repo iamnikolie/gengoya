@@ -1,7 +1,8 @@
 # gengoya
 
-Agent-facing image-, video-, music- and speech-generation CLI (OpenAI + Gemini; Veo and
-Gemini Omni for video, Lyria for music, Gemini TTS for speech). Named after Francisco Goya.
+Agent-facing image-, video-, music- and speech-generation CLI (OpenAI + Gemini; Gemini
+Omni and Runway's Seedance / Kling / Wan / Veo for video, Lyria for music, Gemini TTS for
+speech). Named after Francisco Goya.
 
 Writes files to disk and prints **absolute paths** on stdout so agents can
 `Read` them. Status and cost go to stderr.
@@ -30,7 +31,7 @@ make install   # builds ./gengoya and symlinks ~/.local/bin/gengoya
 ```
 
 Video poster frames need `ffmpeg` on `PATH` (optional; without it clips are
-still saved). You bring your own OpenAI and/or Gemini API keys, and every call
+still saved). You bring your own OpenAI, Gemini and/or Runway API keys, and every call
 is billed to them.
 
 **Agent skill:** `gengoya skill` prints the full agent reference — put it where
@@ -57,7 +58,8 @@ gengoya video "a red paper boat in a rain puddle" --config myproj --out /tmp
 |---|---|
 | `gengoya generate "<prompt>"` | text → image(s) |
 | `gengoya edit <image>... "<prompt>"` | image edit (+ optional `--mask`) |
-| `gengoya video "<prompt>"` | text/image → video (Veo, Gemini Omni); `--edit` revises a clip (Omni) |
+| `gengoya video "<prompt>"` | text/image → video (Gemini Omni by default; Runway models via `--model`); `--edit` revises a clip (Omni) |
+| `gengoya lipsync --image f.jpg --audio line.wav` | character image + audio → lip-synced clip (Runway HappyWan); `--keep-audio` restores your original audio |
 | `gengoya jobs list` / `status` / `fetch` | detached video jobs |
 | `gengoya music "<prompt>"` | text/image → song or 30 s clip (Lyria, Gemini key) |
 | `gengoya speak "<text>"` | text → WAV speech, 1 voice or 2-speaker dialogue (Gemini TTS) |
@@ -76,9 +78,10 @@ Gemini resolution is sent as `generationConfig.imageConfig` (`aspectRatio` +
 
 ## Image models
 
-**OpenAI:** `gpt-image-2.5-flare` (default), `gpt-image-2.5-sunburst`,
-`gpt-image-2`, `gpt-image-1.5`, `gpt-image-1`, `gpt-image-1-mini`. The 2.5 pair
-is the current generation: arbitrary `WxH` (multiples of 16, ≤ 3840/edge), two
+**OpenAI:** `gpt-image-2.6-flare` (default), `gpt-image-2.6-sunburst`,
+`gpt-image-2.5-flare`, `gpt-image-2.5-sunburst`, `gpt-image-2` (the gpt-image-1
+family is no longer served). 2.6 keeps 2.5's token prices and is ~50% faster. The
+2.5/2.6 pairs are the current generation: arbitrary `WxH` (multiples of 16, ≤ 3840/edge), two
 extra quality steps `xhigh` and `max` above `high`, and working
 `--background transparent` — which `gpt-image-2` never supported. Both 2.5
 models bill at the same token rate, so quality-for-quality they cost the same;
@@ -86,9 +89,10 @@ models bill at the same token rate, so quality-for-quality they cost the same;
 `high` is $0.053 and `max` $0.211 — `max` is exactly what `gpt-image-2 high`
 used to cost, which makes 2.5 a straight price cut at every step below it.
 
-**Gemini:** `nano-banana-2` (default, $0.067 @1K), `nano-banana-pro` ($0.134
-@1K–2K, $0.24 @4K), `nano-banana-2-lite` ($0.0336, 1K only), `nano-banana`
-(legacy). `--quality` is ignored here; size comes from `imageConfig`.
+**Gemini:** `nano-banana-3` (default, $0.034 @1K / $0.050 @2K / $0.113 @4K),
+`nano-banana-2.1` (same price), `nano-banana-pro` ($0.134 @1K–2K, $0.24 @4K),
+`nano-banana-2` ($0.067 @1K), `nano-banana-2-lite` ($0.0336, 1K only),
+`nano-banana` (legacy). `--quality` is ignored here; size comes from `imageConfig`.
 
 `gengoya models --config <name>` prints the resolved table with api_ids and
 price notes.
@@ -102,23 +106,20 @@ gengoya video "waves at dusk" --config myproj --out /tmp --name waves
 # image → video, first frame from a still
 gengoya video "slow push in" --config myproj --image cat.png --out /tmp
 
-# don't block (Veo only): start now, collect later
-op=$(gengoya video "a storm over a lake" --config myproj --detach --out /tmp)
-gengoya jobs status "$op" --config myproj
-gengoya jobs fetch  "$op" --config myproj
 ```
 
-Video flags: `--image`, `--last-frame`, `--ref`, `--negative` (Veo only),
-`--resolution`, `--duration`, `--aspect`, `--person`
-(Veo only), `--edit` and `--delivery` (Omni only), `--detach` (Veo only), `--poll-interval`,
-`--timeout`, `--poster-frames`.
+Video flags: `--image`, `--last-frame`, `--ref`, `--negative` (Gemini Veo and Runway Veo
+only), `--resolution`, `--duration`, `--aspect`, `--person` (Gemini Veo only), `--edit`
+and `--delivery` (Omni only), `--detach` (Runway and Gemini Veo; refused for Omni),
+`--poll-interval`, `--timeout`, `--poster-frames`. A flag the chosen model cannot take is
+rejected before any request.
 
-**Gemini Omni 1.1 Flash** (`--model omni-flash`, api id `gemini-omni-1.1-flash`)
-runs on the Interactions API, not Veo's `predictLongRunning`. Same Gemini key.
-`--resolution 360p|720p|1080p|4k` (default 720p), `--duration 3..10` (default 5),
+**Gemini Omni 1.2 Flash** (`omni-flash`, the default; api id `gemini-omni-1.2-flash`)
+runs on the Interactions API. Same Gemini key.
+`--resolution 360p|720p|1080p|4k` (default 720p; 1080p/4k upscaled), `--duration 3..15` (default 5),
 `--aspect 16:9|9:16`, `--image` (+ `--last-frame` for first/last-frame
 interpolation), `--ref` (up to 6, not combinable with `--image`). Billed per
-token (about $0.034/s @360p, $0.101/s @720p, $0.152/s @1080p — the figure
+token (about $0.023/s @360p, $0.070/s @720p, $0.104/s @1080p, $0.209/s @4k — the figure
 printed is the **actual** cost from the response usage). Audio is included.
 Every `video` call is stored server-side; edit a previous result by id:
 
@@ -132,10 +133,50 @@ Omni is one blocking request (about 15-45 s). `--detach` is refused for it:
 background interactions cannot be fetched back with an API key, so the clip
 would be billed and never downloadable.
 
-**Veo (direct, billed in USD per output second):** `veo-3.1-fast` (default,
-$0.10/s @720p), `veo-3.1` ($0.40/s), `veo-3.1-lite` ($0.05/s, no 4k). Audio comes
-with the clip at no extra charge. `1080p` and `4k` accept only `--duration 8`.
-Aspect is `16:9` or `9:16` — **no square**.
+**Veo** was shut down on the Gemini API on 2026-10-22; Google names Omni 1.2 as
+the replacement. The Gemini-Veo-only flags (`--person`) remain but no Gemini registry
+model uses them. Omni's aspect is `16:9` or `9:16` — **no square**.
+
+**Runway models** run behind one Runway Dev key (`providers.runway.api_key` or
+`RUNWAYML_API_SECRET`); `--model` picks them and infers the provider. Live-verified
+2026-12-11 (RESEARCH §15.4).
+
+| Model | Resolutions | Duration (s) | $/s (incl. audio) | Min per clip |
+|---|---|---|---|---|
+| `seedance-2.5` | 480p 720p 1080p 4k | 4-30 | 0.20 / 0.30 / 0.68 / 1.10 | $0.80 |
+| `seedance-2.5-flash` | 480p 720p | 4-30 | 0.13 / 0.20 | $0.52 |
+| `kling-4` | 720p 1080p | 3-30 | 0.157 / 0.235 (list) | |
+| `kling-4-flash` | 720p | 3-20 | 0.094 | $0.29 |
+| `wan-3` | 480p 720p 1080p | 2-30 | 0.05 / 0.10 / 0.20 | |
+| `veo-3.1` / `veo-3.1-fast` | 720p 1080p | 4, 6, 8 | 0.40 / 0.15 | |
+| `happywan` / `happywan-prime` | 480p 720p 1080p | 2-45 | 0.05 / 0.10 / 0.20 (prime 0.068 / 0.14 / 0.28) | lip-sync only |
+
+```bash
+gengoya video "a fox in fresh snow" --config myproj --model seedance-2.5-flash --duration 5
+gengoya video "rain on a window" --config myproj --model veo-3.1-fast --negative "text, watermark"
+gengoya video "the two of them, walking" --config myproj --model kling-4 --ref a.png --ref b.png
+gengoya video "long shot of a storm" --config myproj --model wan-3 --detach   # prints runway/tasks/<uuid>
+```
+
+Default resolution is 720p, default duration 5 s where the model allows it (Veo: 4).
+`--image` is the first frame; `--last-frame` works on Veo, Seedance and Wan. `--ref`
+works on Seedance and Wan (cannot be mixed with `--image`) and Kling; Veo takes none.
+The reported cost is Runway's own (`cost.credits / 100`) once the task succeeds.
+
+**Lip-sync** (`gengoya lipsync`, Runway HappyWan): the character in a still image
+speaks a recorded line.
+
+```bash
+gengoya lipsync --image frame.jpg --audio line.wav --config myproj --out clips --name 03
+gengoya lipsync --image frame.jpg --audio line.wav --keep-audio --resolution 720p \
+  --prompt "Only the bulldog on the left speaks." --config myproj --out clips --name 03
+```
+
+The clip is `ceil(audio seconds)` long (audio must be 2-45 s; wav, mp3, m4a, flac, aac),
+default 720p 9:16, about 4 minutes at 480p; works on non-human faces. The model
+re-voices the line, so the audio inside the clip is its rendering, not your file;
+`--keep-audio` puts the original back with ffmpeg, aligned by the loudness envelope
+(needs `ffmpeg` on `PATH`). Output contract and `--detach` / `jobs fetch` match `video`.
 
 All constraint violations are rejected before the API call.
 
@@ -190,15 +231,17 @@ Live bake-off / smoke numbers and model notes: [`RESEARCH.md`](RESEARCH.md).
 
 ```yaml
 default_provider: openai
-default_model: gpt-image-2.5-flare
+default_model: gpt-image-2.6-flare
 providers:
   openai:
     api_key: sk-...
   gemini:
     api_key: AIza...
+  runway:                # video only
+    api_key: key_...
 ```
 
-Env fallbacks: `OPENAI_API_KEY`, `GEMINI_API_KEY` / `GOOGLE_API_KEY`.  
+Env fallbacks: `OPENAI_API_KEY`, `GEMINI_API_KEY` / `GOOGLE_API_KEY`, `RUNWAYML_API_SECRET`.  
 `GENGOYA_HOME` overrides `~/.gengoya` (for tests). Drop a `registry.yaml` in the
 profile dir to replace the embedded model registry.
 
@@ -212,4 +255,4 @@ make build
 
 ## License
 
-MIT. Not affiliated with OpenAI or Google; model names and APIs belong to them.
+MIT. Not affiliated with OpenAI, Google or Runway; model names and APIs belong to them.

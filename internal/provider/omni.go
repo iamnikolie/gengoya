@@ -21,11 +21,11 @@ import (
 // OperationPrefixOmni marks an Omni operation name.
 const OperationPrefixOmni = "interactions/"
 
-// Token rates, USD per 1M tokens (pricing page, GA Standard tier, 2026-08).
+// Token rates, USD per 1M tokens (pricing page, GA Standard tier, gemini-omni-1.2-flash, 2026-11).
 const (
 	omniPriceInPerM    = 1.50  // text/image/video/audio input
 	omniPriceTextOutPM = 9.00  // text output incl. thinking
-	omniPriceVideoOutM = 17.50 // video output
+	omniPriceVideoOutM = 12.00 // video output (1.2; 1.1 was 17.50)
 )
 
 // IsOmniModel reports whether an api_id is served by the Interactions API.

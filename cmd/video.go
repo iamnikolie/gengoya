@@ -34,8 +34,9 @@ var (
 var videoCmd = &cobra.Command{
 	Use:   "video [prompt]",
 	Short: "Generate a video from a text prompt (and optional first frame)",
-	Long: `Generate a video with Veo or Gemini Omni (Gemini). The job is long-running: by default
-gengoya waits for it, downloads the clip, and prints its path.
+	Long: `Generate a video with Gemini Omni / Veo (Gemini) or a Runway model (Seedance, Kling, Wan,
+Veo via Runway). The job is long-running: by default gengoya waits for it, downloads the clip,
+and prints its path.
 
 With --detach the operation name is printed instead and the job is recorded;
 collect it later with 'gengoya jobs fetch <id>'.
@@ -112,73 +113,85 @@ printed after the video path.`,
 
 		// Build the request body now (pure, no network) so a refused flag
 		// combination fails before the cost prompt, not after the user agreed.
-		build := provider.BuildVeoRequest
-		if provider.IsOmniModel(sel.Model.APIID) {
-			build = provider.BuildOmniRequest
-		} else if videoDelivery != "" {
+		if videoDelivery != "" && !provider.IsOmniModel(sel.Model.APIID) {
 			return fmt.Errorf("--delivery is supported by Omni models only (e.g. --model omni-flash)")
 		}
-		if _, err := build(req); err != nil {
+		if err := provider.CheckVideoRequest(req); err != nil {
 			return err
 		}
-
-		est := registry.EstimateVideoCost(sel.Model, res, dur)
-		if err := confirmCostThreshold(est, videoCostThreshold, assumeYes, os.Stdout, os.Stdin, stderr); err != nil {
-			return err
-		}
-
-		profileDir, err := config.ProfileDir(profile)
-		if err != nil {
-			return err
-		}
-
-		start := time.Now()
-		operation, err := videoProv.Start(cmd.Context(), req)
-		if err != nil {
-			return err
-		}
-
-		job := jobs.Job{
-			ID:              jobs.IDForOperation(operation),
-			Operation:       operation,
-			Provider:        sel.Provider,
-			Model:           sel.Alias,
-			APIID:           sel.Model.APIID,
-			Prompt:          prompt,
-			Resolution:      res,
-			Duration:        dur,
-			Aspect:          aspect,
-			OutDir:          outDir,
-			Name:            nameBase,
-			PosterFrames:    posterFrames,
-			CostEstimateUSD: est,
-			CreatedAt:       time.Now(),
-			State:           jobs.StatePending,
-		}
-		if err := jobs.Save(profileDir, job); err != nil {
-			return err
-		}
-
-		if videoDetach {
-			fmt.Fprintf(stderr, "model=%s id=%s res=%s dur=%ss aspect=%s %s job=%s detached\n",
-				sel.Alias, sel.Model.APIID, res, dur, aspect,
-				costLabel(est), job.ID)
-			if jsonOutput {
-				return emitVideoResult(nil, videoMetaFor(job, jobs.StatePending, time.Since(start)), true, os.Stdout, stderr)
+		// With a first frame some Runway models (Kling 4, Wan keyframes) follow
+		// the frame's own aspect: --aspect has no effect there.
+		if _, follows, err := registry.VideoRatio(sel.Model, res, aspect, len(req.Image) > 0); err == nil && follows {
+			if aspectFlag != "" {
+				fmt.Fprintf(stderr, "note: --aspect ignored: %s follows the first frame's aspect\n", sel.Alias)
 			}
-			fmt.Fprintln(os.Stdout, operation)
-			return nil
+			aspect = "auto"
 		}
 
-		ctx, cancel := contextWithTimeout(cmd.Context(), videoTimeout)
-		defer cancel()
-
-		arts, job, err := waitFetchWrite(ctx, videoProv, job, profileDir)
-		if err != nil {
-			return err
-		}
-		return emitVideoResult(arts, videoMetaFor(job, jobs.StateFetched, time.Since(start)), jsonOutput, os.Stdout, stderr)
+		return submitVideo(cmd, req, jobs.Job{
+			Provider:     sel.Provider,
+			Model:        sel.Alias,
+			APIID:        sel.Model.APIID,
+			Prompt:       prompt,
+			Resolution:   res,
+			Duration:     dur,
+			Aspect:       aspect,
+			OutDir:       outDir,
+			Name:         nameBase,
+			PosterFrames: posterFrames,
+		}, registry.EstimateVideoCost(sel.Model, res, dur))
 	},
+}
+
+// submitVideo is the tail every video command shares: confirm the estimated
+// cost, start req, record the job (tmpl carries everything but the operation
+// and state), then either print the operation (--detach) or wait, download,
+// write the clip plus poster and print the paths.
+func submitVideo(cmd *cobra.Command, req provider.VideoRequest, tmpl jobs.Job, est float64) error {
+	if err := confirmCostThreshold(est, videoCostThreshold, assumeYes, os.Stdout, os.Stdin, stderr); err != nil {
+		return err
+	}
+
+	profileDir, err := config.ProfileDir(profile)
+	if err != nil {
+		return err
+	}
+
+	start := time.Now()
+	operation, err := videoProv.Start(cmd.Context(), req)
+	if err != nil {
+		return err
+	}
+
+	job := tmpl
+	job.ID = jobs.IDForOperation(operation)
+	job.Operation = operation
+	job.CostEstimateUSD = est
+	job.CreatedAt = time.Now()
+	job.State = jobs.StatePending
+	if err := jobs.Save(profileDir, job); err != nil {
+		return err
+	}
+
+	if videoDetach {
+		fmt.Fprintf(stderr, "model=%s id=%s res=%s dur=%ss aspect=%s %s job=%s detached\n",
+			job.Model, job.APIID, job.Resolution, job.Duration, job.Aspect,
+			costLabel(est), job.ID)
+		if jsonOutput {
+			return emitVideoResult(nil, videoMetaFor(job, jobs.StatePending, time.Since(start)), true, os.Stdout, stderr)
+		}
+		fmt.Fprintln(os.Stdout, operation)
+		return nil
+	}
+
+	ctx, cancel := contextWithTimeout(cmd.Context(), videoTimeout)
+	defer cancel()
+
+	arts, job, err := waitFetchWrite(ctx, videoProv, job, profileDir)
+	if err != nil {
+		return err
+	}
+	return emitVideoResult(arts, videoMetaFor(job, jobs.StateFetched, time.Since(start)), jsonOutput, os.Stdout, stderr)
 }
 
 // videoMetaFor renders a job record as the --json payload / status line source.
@@ -196,6 +209,8 @@ func videoMetaFor(job jobs.Job, state string, elapsed time.Duration) jsonVideoRe
 		CostEstimateUSD: cost,
 		CostSource:      src,
 		ElapsedMS:       elapsed.Milliseconds(),
+		Audio:           job.Audio,
+		AudioOffsetMS:   job.AudioOffsetMS,
 	}
 }
 
@@ -282,6 +297,10 @@ func waitFetchWrite(ctx context.Context, vp provider.VideoProvider, job jobs.Job
 		return nil, job, fmt.Errorf("operation %s returned no videos", job.Operation)
 	}
 
+	if job.KeepAudioFrom != "" {
+		videos = restoreAudio(ctx, &job, videos)
+	}
+
 	durSecs, _ := strconv.ParseFloat(job.Duration, 64)
 	out := job.OutDir
 	if out == "" {
@@ -332,11 +351,11 @@ func init() {
 	videoCmd.Flags().StringVar(&videoDelivery, "delivery", "", "Omni: inline|uri clip delivery (default: inline <=720p, uri above)")
 	videoCmd.Flags().StringVar(&videoImagePath, "image", "", "first frame image (image-to-video)")
 	videoCmd.Flags().StringVar(&videoLastFramePath, "last-frame", "", "final frame image (interpolation; requires --image)")
-	videoCmd.Flags().StringArrayVar(&videoRefPaths, "ref", nil, "reference image for style/subject (repeatable)")
-	videoCmd.Flags().StringVar(&videoNegative, "negative", "", "negative prompt")
+	videoCmd.Flags().StringArrayVar(&videoRefPaths, "ref", nil, "reference image for style/subject (repeatable; Omni, Seedance, Kling, Wan)")
+	videoCmd.Flags().StringVar(&videoNegative, "negative", "", "negative prompt (Gemini Veo and Runway veo-3.1 models only)")
 	videoCmd.Flags().StringVar(&videoResolution, "resolution", "", "360p|720p|1080p|4k, per model (model default if omitted)")
-	videoCmd.Flags().StringVar(&videoDuration, "duration", "", "clip length in seconds; per model (Veo 4|6|8; Omni see 'gengoya models')")
-	videoCmd.Flags().StringVar(&videoPerson, "person", "", "personGeneration: allow_all|allow_adult (Veo only)")
+	videoCmd.Flags().StringVar(&videoDuration, "duration", "", "clip length in seconds; per model (see 'gengoya models --kind video')")
+	videoCmd.Flags().StringVar(&videoPerson, "person", "", "personGeneration: allow_all|allow_adult (Gemini Veo only)")
 	videoCmd.Flags().BoolVar(&videoDetach, "detach", false, "start the job, print the operation name, and exit")
 	videoCmd.Flags().DurationVar(&videoPollInterval, "poll-interval", 10*time.Second, "operation poll interval")
 	videoCmd.Flags().DurationVar(&videoTimeout, "timeout", 15*time.Minute, "give up waiting after this long (0 = no limit)")

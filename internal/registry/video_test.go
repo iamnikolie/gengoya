@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -16,27 +17,55 @@ func loadVideoModel(t *testing.T, alias string) Model {
 	return m
 }
 
+// loadVeoFixture parses testdata/veo.yaml: the retired Veo 3.1 family, kept as
+// a fixture because it is the only data that exercises the cross-field video
+// constraints (duration_by_resolution, ref_requires_duration, max_ref_images,
+// tiered pricing). The embedded registry no longer carries any Veo model.
+func loadVeoFixture(t *testing.T) *Registry {
+	t.Helper()
+	data, err := os.ReadFile("testdata/veo.yaml")
+	require.NoError(t, err)
+	r, err := Parse(data)
+	require.NoError(t, err)
+	return r
+}
+
+func loadVeoModel(t *testing.T, alias string) Model {
+	t.Helper()
+	m, ok := loadVeoFixture(t).Lookup(alias)
+	require.True(t, ok, "alias %s missing from testdata/veo.yaml", alias)
+	return m
+}
+
 func TestEmbeddedVideoModels(t *testing.T) {
 	r, err := Load("")
 	require.NoError(t, err)
 
 	alias, ok := r.DefaultVideoFor("gemini")
 	require.True(t, ok)
-	assert.Equal(t, "veo-3.1-fast", alias)
-	assert.Equal(t, []string{"gemini"}, r.VideoProviders())
+	assert.Equal(t, "omni-flash", alias, "the Gemini video default stays Omni")
+	assert.Equal(t, []string{"gemini", "runway"}, r.VideoProviders())
 
 	_, ok = r.DefaultVideoFor("openai")
 	assert.False(t, ok, "openai has no live video model (Sora API shut down)")
 
-	for _, a := range []string{"veo-3.1", "veo-3.1-fast", "veo-3.1-lite"} {
-		m := loadVideoModel(t, a)
-		assert.True(t, IsVideo(m), "%s should be kind video", a)
-		assert.Equal(t, "gemini", m.Provider)
-		assert.True(t, SupportsOp(m, "video"))
-		assert.NotEmpty(t, m.Resolutions)
-		assert.NotEmpty(t, m.Durations)
-		assert.NotEmpty(t, m.PricePerSec)
+	m := loadVideoModel(t, "omni-flash")
+	assert.True(t, IsVideo(m), "omni-flash should be kind video")
+	assert.Equal(t, "gemini", m.Provider)
+	assert.True(t, SupportsOp(m, "video"))
+	assert.NotEmpty(t, m.Resolutions)
+	assert.NotEmpty(t, m.Durations)
+	assert.NotEmpty(t, m.PricePerSec)
+
+	// Gemini-hosted Veo 3.1 was shut down; the veo-3.1 aliases that exist now
+	// are Runway's, and the lite tier was never on Runway.
+	for _, a := range []string{"veo-3.1", "veo-3.1-fast"} {
+		m, ok := r.Lookup(a)
+		require.True(t, ok, a)
+		assert.Equal(t, "runway", m.Provider, "%s is served by Runway, not Gemini", a)
 	}
+	_, ok = r.Lookup("veo-3.1-lite")
+	assert.False(t, ok, "veo-3.1-lite is retired and must not be in the embedded registry")
 
 	// Image models keep the default kind.
 	img := loadVideoModel(t, "gpt-image-2")
@@ -44,14 +73,34 @@ func TestEmbeddedVideoModels(t *testing.T) {
 	assert.False(t, IsVideo(img))
 }
 
+func TestVeoFixtureVideoModels(t *testing.T) {
+	r := loadVeoFixture(t)
+
+	alias, ok := r.DefaultVideoFor("gemini")
+	require.True(t, ok)
+	assert.Equal(t, "veo-3.1-fast", alias)
+	assert.Equal(t, []string{"gemini"}, r.VideoProviders())
+
+	for _, a := range []string{"veo-3.1", "veo-3.1-fast", "veo-3.1-lite"} {
+		m, ok := r.Lookup(a)
+		require.True(t, ok, a)
+		assert.True(t, IsVideo(m), "%s should be kind video", a)
+		assert.Equal(t, "gemini", m.Provider)
+		assert.True(t, SupportsOp(m, "video"))
+		assert.NotEmpty(t, m.Resolutions)
+		assert.NotEmpty(t, m.Durations)
+		assert.NotEmpty(t, m.PricePerSec)
+	}
+}
+
 func TestVideoDefaults(t *testing.T) {
-	m := loadVideoModel(t, "veo-3.1-fast")
+	m := loadVeoModel(t, "veo-3.1-fast")
 	assert.Equal(t, "720p", DefaultResolution(m))
 	assert.Equal(t, "8", DefaultDuration(m))
 }
 
 func TestValidateResolutionDuration(t *testing.T) {
-	m := loadVideoModel(t, "veo-3.1-fast")
+	m := loadVeoModel(t, "veo-3.1-fast")
 	assert.NoError(t, ValidateResolution(m, "1080p"))
 	assert.NoError(t, ValidateResolution(m, ""))
 	assert.Error(t, ValidateResolution(m, "8k"))
@@ -60,12 +109,12 @@ func TestValidateResolutionDuration(t *testing.T) {
 	assert.NoError(t, ValidateDuration(m, ""))
 	assert.Error(t, ValidateDuration(m, "12"))
 
-	lite := loadVideoModel(t, "veo-3.1-lite")
+	lite := loadVeoModel(t, "veo-3.1-lite")
 	assert.Error(t, ValidateResolution(lite, "4k"), "lite has no 4k tier")
 }
 
 func TestValidateVideoCombo(t *testing.T) {
-	m := loadVideoModel(t, "veo-3.1")
+	m := loadVeoModel(t, "veo-3.1")
 
 	// 1080p and 4k accept only 8s.
 	assert.NoError(t, ValidateVideoCombo(m, "1080p", "8", 0))
@@ -83,7 +132,7 @@ func TestValidateVideoCombo(t *testing.T) {
 }
 
 func TestResolveVideoDuration(t *testing.T) {
-	m := loadVideoModel(t, "veo-3.1")
+	m := loadVeoModel(t, "veo-3.1")
 
 	assert.Equal(t, "4", ResolveVideoDuration(m, "720p", "4", 0), "explicit wins")
 	assert.Equal(t, "8", ResolveVideoDuration(m, "1080p", "", 0), "resolution forces 8")
@@ -93,7 +142,7 @@ func TestResolveVideoDuration(t *testing.T) {
 }
 
 func TestVideoPricing(t *testing.T) {
-	fast := loadVideoModel(t, "veo-3.1-fast")
+	fast := loadVeoModel(t, "veo-3.1-fast")
 	assert.InDelta(t, 0.10, VideoPricePerSec(fast, "720p"), 1e-9)
 	assert.InDelta(t, 0.12, VideoPricePerSec(fast, "1080p"), 1e-9)
 	assert.InDelta(t, 0.30, VideoPricePerSec(fast, "4k"), 1e-9)
@@ -103,11 +152,11 @@ func TestVideoPricing(t *testing.T) {
 	assert.InDelta(t, 0.80, EstimateVideoCost(fast, "720p", "8"), 1e-9)
 	assert.InDelta(t, 0.40, EstimateVideoCost(fast, "720p", "4"), 1e-9)
 
-	std := loadVideoModel(t, "veo-3.1")
+	std := loadVeoModel(t, "veo-3.1")
 	assert.InDelta(t, 3.20, EstimateVideoCost(std, "1080p", "8"), 1e-9)
 	assert.InDelta(t, 4.80, EstimateVideoCost(std, "4k", "8"), 1e-9)
 
-	lite := loadVideoModel(t, "veo-3.1-lite")
+	lite := loadVeoModel(t, "veo-3.1-lite")
 	assert.InDelta(t, 0.40, EstimateVideoCost(lite, "720p", "8"), 1e-9)
 
 	// Bad duration → no estimate rather than a bogus number.
@@ -118,14 +167,14 @@ func TestVideoPricing(t *testing.T) {
 }
 
 func TestVideoAspectValidation(t *testing.T) {
-	m := loadVideoModel(t, "veo-3.1")
+	m := loadVeoModel(t, "veo-3.1")
 	assert.NoError(t, ValidateAspect(m, "16:9"))
 	assert.NoError(t, ValidateAspect(m, "9:16"))
 	assert.Error(t, ValidateAspect(m, "1:1"), "Veo is landscape/portrait only")
 }
 
 func TestEnumDurationValidation(t *testing.T) {
-	veo := loadVideoModel(t, "veo-3.1")
+	veo := loadVeoModel(t, "veo-3.1")
 	for _, d := range []string{"4", "6", "8", ""} {
 		assert.NoError(t, ValidateDuration(veo, d))
 	}
@@ -165,21 +214,21 @@ models:
 func TestOmniFlashRegistry(t *testing.T) {
 	m := loadVideoModel(t, "omni-flash")
 	assert.Equal(t, "gemini", m.Provider)
-	assert.Equal(t, "gemini-omni-1.1-flash", m.APIID, "GA id; the deprecated -preview id is not registered")
+	assert.Equal(t, "gemini-omni-1.2-flash", m.APIID, "GA id; the deprecated -preview id is not registered")
 	assert.True(t, IsVideo(m))
 	assert.True(t, SupportsOp(m, "video"))
 
-	// Gemini default video stays Veo.
+	// Veo is gone from the Gemini API: Omni is the Gemini default video model.
 	def, _ := mustLoad(t).DefaultVideoFor("gemini")
-	assert.Equal(t, "veo-3.1-fast", def)
+	assert.Equal(t, "omni-flash", def)
 
 	assert.Equal(t, "720p", DefaultResolution(m))
 	assert.Equal(t, "5", DefaultDuration(m))
-	for _, d := range []string{"3", "4", "5", "6", "7", "8", "9", "10"} {
+	for _, d := range []string{"3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"} {
 		assert.NoError(t, ValidateDuration(m, d), d)
 	}
 	assert.Error(t, ValidateDuration(m, "2"), "min 3s verified live")
-	assert.Error(t, ValidateDuration(m, "11"), "max 10s verified live")
+	assert.Error(t, ValidateDuration(m, "16"), "max 15s on gemini-omni-1.2-flash")
 	for _, r := range []string{"360p", "720p", "1080p", "4k"} {
 		assert.NoError(t, ValidateResolution(m, r), r)
 	}
@@ -194,13 +243,20 @@ func TestOmniFlashRegistry(t *testing.T) {
 
 func TestOmniFlashPricing(t *testing.T) {
 	m := loadVideoModel(t, "omni-flash")
-	// Measured live 2026-10-04 (video tokens at $17.50/1M):
-	// 360p 5,793 tok / 3s, 720p 17,376 / 3s, 1080p 26,064 / 3s.
-	assert.InDelta(t, 5793.0/3*17.5/1e6, VideoPricePerSec(m, "360p"), 0.001)
-	assert.InDelta(t, 5792*17.5/1e6, VideoPricePerSec(m, "720p"), 0.001)
-	assert.InDelta(t, 8688*17.5/1e6, VideoPricePerSec(m, "1080p"), 0.001)
+	// gemini-omni-1.2-flash bills video tokens at $12/1M. Tokens per output
+	// second: 360p 1,931 (5,793 / 3s live 2026-10-04), 720p 5,792, 1080p 8,688,
+	// 4k 17,376 (pricing footnote, never run live).
+	assert.InDelta(t, 5793.0/3*12/1e6, VideoPricePerSec(m, "360p"), 0.001)
+	assert.InDelta(t, 5792*12/1e6, VideoPricePerSec(m, "720p"), 0.001)
+	assert.InDelta(t, 8688*12/1e6, VideoPricePerSec(m, "1080p"), 0.001)
+	assert.InDelta(t, 17376*12/1e6, VideoPricePerSec(m, "4k"), 0.001)
 	assert.Greater(t, VideoPricePerSec(m, "4k"), VideoPricePerSec(m, "1080p"))
-	assert.InDelta(t, 0.304, EstimateVideoCost(m, "720p", "3"), 0.01)
+	assert.InDelta(t, 0.0232, VideoPricePerSec(m, "360p"), 1e-9)
+	assert.InDelta(t, 0.0695, VideoPricePerSec(m, "720p"), 1e-9)
+	assert.InDelta(t, 0.1043, VideoPricePerSec(m, "1080p"), 1e-9)
+	assert.InDelta(t, 0.2085, VideoPricePerSec(m, "4k"), 1e-9)
+	assert.InDelta(t, 0.2085, EstimateVideoCost(m, "720p", "3"), 1e-9)
+	assert.InDelta(t, 1.043, EstimateVideoCost(m, "1080p", "10"), 1e-9)
 }
 
 func mustLoad(t *testing.T) *Registry {

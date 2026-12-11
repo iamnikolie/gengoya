@@ -427,3 +427,160 @@ gengoya music "lo-fi beat, Rhodes chords, 82 BPM" --config personal --model lyri
 gengoya speak --file script.txt --speaker Joe=Puck --speaker Jane=Kore --config personal --model gemini-3.8-flash-lite-tts
 ffprobe -v error -show_entries stream=codec_name,sample_rate,channels,duration -of default=nw=1 <path>
 ```
+
+---
+
+## 14 · Catalogue refresh — 2026-12-11
+
+Live lists: `GET /v1/models` (OpenAI, 93 ids) and `GET /v1beta/models` (Gemini, 70 ids).
+
+| Change | Evidence | Registry |
+|--------|----------|----------|
+| Veo 3.1 previews shut down 2026-10-22 | absent from ListModels; `GET models/veo-3.1*` → NOT_FOUND; Google forum + deprecations page name `gemini-omni-1.2-flash` as replacement | `veo-3.1`, `-fast`, `-lite` removed; video default → `omni-flash` |
+| Gemini Omni 1.2 Flash GA 2026-11-05 | listed; live 12 s @360p 16:9 → 12.03 s mp4, $0.29 (usage) | `omni-flash` api_id → `gemini-omni-1.2-flash`, durations 3–15, $12/1M video out (360p $0.0232/s, 720p $0.0695, 1080p $0.1043, 4k $0.2085 per pricing page) |
+| `gpt-image-1`, `-1-mini`, `-1.5` | absent from `/v1/models` | removed |
+| GPT Image 2.6 Flare / Sunburst (2026-11-04) | listed; live flare 1024 low, $0.02, 5.4 s | added; flare 2.6 default; same token rates as 2.5 |
+| Nano Banana 3 (2026-12-08) / 2.1 (2026-10-06) | listed; both live-rendered at 1K | added; NB3 default; $30/1M image out → 1K $0.0336, 2K $0.0504, 4K $0.113 |
+
+Not wired: NB3 8K upscale ($0.34), Vertex GA Veo (`veo-3.1-generate-001`, GCP auth).
+Third-party video (Seedance 2.5, Kling 4.0, Wan 3.0, Veo 3.1) is wired through Runway Dev
+— see §15.
+
+---
+
+## 15 · Runway Dev video provider — 2026-12-11 (NOT live-verified)
+
+Everything here is read off Runway's OpenAPI reference (`docs.dev.runwayml.com/api`,
+saved as `api.md`) and pricing page (`pricing.md`) on 2026-12-11. The account had
+**0 credits**, so no generation was ever started: wire shapes, durations marked
+"inferred" and every price are unverified until a first paid run. The first live run
+should be a cheap one (`kling-4-flash` 3 s = $0.29, or `wan-3` 480p 2 s = $0.10).
+
+### 15.1 API facts used
+
+- Base `https://api.dev.runwayml.com`; `Authorization: Bearer <key>`; header
+  `X-Runway-Version: 2024-11-06` is required on every call.
+- `POST /v1/text_to_video` | `/v1/image_to_video` → `{"id": <uuid>, "estimatedCost": …}`.
+  The body is a union keyed by `model`; **only fields listed for that model are valid**.
+  Images go in as `data:` URIs.
+- `GET /v1/tasks/{id}` → `status` PENDING | THROTTLED | RUNNING | SUCCEEDED | FAILED |
+  CANCELLED, `output[]` (URLs expiring in 24-48 h), `failure`, `failureCode`,
+  `cost.credits`, `progress`. Docs: no more than one update per 5 s per task.
+- Output URLs are a CDN: fetched with **no** Authorization. The key only ever goes to
+  the API host (same rule as the Gemini key; `--verbose` redacts the bearer line and the
+  registered key).
+- 1 credit = $0.01. Per second, list price: Seedance 2.5 20/30/68/110 (480p/720p/1080p/4k;
+  80-credit minimum), Flash 13/20 (52 min), Kling 4 15.7 (720p) / 23.5 (1080p) (the 20%
+  promo ended 2026-11-30), Kling 4 Flash 9.4 (29 min), Wan 3 5/10/20, Veo 3.1 40 and Veo
+  3.1 Fast 15 (with audio). Kling 4 **4k has no published price** → not offered.
+
+### 15.2 Schema findings that shaped the mapping
+
+| Model | text_to_video | image_to_video |
+|---|---|---|
+| `seedance2_5` / `_flash` | `ratio` explicit; `references` (30 / 10 images) exists | `promptImage` = `[{uri, position first/last}]` keyframes **or** entries without position = reference mode; the two cannot mix; duration `integer or string` with **no stated range** |
+| `kling_4` | `ratio` explicit **or** `auto_*`; `references` ≤10 | `promptImage` required (first frame; `array of unknown` → sent as a bare string); `ratio` is **only** `auto_720p|auto_1080p|auto_4k`; `references` beside it |
+| `kling_4_flash` | `ratio` `1280:720` `720:1280` `960:960` `1464:628` `auto_720p`; `references` | `promptImage` `[{uri, position: first}]` (position required, no `last`); `ratio` `auto_720p` |
+| `wan3` | `ratio` explicit or `auto_*`; `references` ≤10; `promptText` required | `promptImage` keyframes or references (no mixing); **keyframe requests must use `auto_*`**; duration 2-30 |
+| `veo3.1` / `_fast` | `ratio` **required** (`1280:720` `720:1280` `1080:1920` `1920:1080`), `negativePrompt`, `duration` number 4/6/8, `audio` | `promptImage` `[{uri, position first/last}]` (position required) |
+
+Consequences, all expressed as registry data (`ratios`, `frame_ratios`, `image_positions`,
+`ref_field`, `negative_prompt`, `min_cost`):
+
+- Kling 4 needs two ratio tables (explicit for text/refs, `auto_*` once a first frame is
+  given). The same split exists for Wan keyframes. `--aspect` is moot in the `auto_*` case.
+- Kling 4 `--ref` **without** `--image` cannot use `image_to_video` (it requires a first
+  frame), so it goes through `text_to_video` + `references`. Seedance/Wan refs go through
+  `image_to_video` `promptImage` without positions, as designed (Seedance/Wan
+  `text_to_video` `references` would also work and has documented caps).
+- Seedance 2.5's integer duration range is not in the schema; live validation says 4-30 s (§15.4).
+- Kling 4's `promptImage` items are `unknown` in the schema, so `--last-frame` is refused
+  there rather than guessed.
+
+### 15.3 Still to check on the first paid run
+
+- Does `SUCCEEDED` carry `cost.credits`, and does it match `max(duration × rate, minimum)`?
+- Data-URI size limit for `--image` / `--ref` (not in the saved reference).
+- Seedance duration range; whether Veo 1080p on Runway forces 8 s (Gemini's did);
+  whether Kling 4 `--last-frame` has a `position` shape; Seedance `references` caps on the
+  `image_to_video` path (30/10 are the `text_to_video` figures).
+- Whether a bare-string `promptImage` is the first frame on Wan 3 (a keyframe array is sent
+  instead, so this only matters if Wan rejects `position: first`).
+- A FAILED task: is the charge refunded (`cost` absent)? The error appends a billed note
+  when `cost.credits > 0`.
+
+### 15.4 First live runs — 2026-12-11
+
+Prompt "a red paper boat drifting across a rain puddle, slow camera push", 16:9.
+
+| Model | Settings | Cost (usage) | Wall time |
+|---|---|---|---|
+| `wan-3` | 480p 3 s | $0.15 | 146 s |
+| `wan-3` | 480p 3 s `--detach` → `jobs fetch` | $0.15 | start 1 s |
+| `kling-4-flash` | 720p 3 s | $0.29 (min) | 106 s |
+| `kling-4` | 720p 3 s | $0.48 | 157 s |
+| `seedance-2.5-flash` | 480p 4 s | $0.52 (min) | 85 s |
+| `seedance-2.5-flash` | 480p 4 s `--image` (i2v) | $0.52 | 57 s |
+| `seedance-2.5` | 480p 4 s | $0.80 (min) | 147 s |
+| `veo-3.1-fast` | 720p 4 s | $0.60 | 34 s |
+
+Seedance duration bounds from the API's own validation errors: `>=4`, `<=30` (both
+variants). Validation 400s are not billed (balance unchanged). Still open: Kling 4 4K
+price, Kling `--last-frame` shape, Veo-on-Runway 1080p duration rule, data-URI size cap.
+
+## 16 · HappyWan lip-sync (`gengoya lipsync`) — 2026-12-11
+
+### 16.1 Wire (live-proven)
+
+`POST /v1/image_to_video`, model `happywan` (or `happywan_prime`), reference mode:
+`promptImage: [{"uri": <image data URI>}]` (no `position`), `referenceAudio:
+[{"type":"audio","uri": <audio data URI>}]` (`audio/wav`, `audio/mpeg`; `mp4`, `flac`, `aac`
+accepted by name but only the first two were run), `promptText` naming "Image 1" / "Audio 1",
+integer `duration`, `ratio` such as `480:854`. Schema limits: duration 2-45; each reference
+audio 2-45 s, total <= 45 s; reference mode cannot mix with keyframes. Price per second,
+480p/720p/1080p: happywan 5/10/20 credits, happywan_prime 6.8/14/28.
+
+### 16.2 Runs (beagle photo 1440x2560, `03-line.wav` 3.58 s 24 kHz mono)
+
+| Settings | Wall | Credits | Output |
+|---|---|---|---|
+| 480p 9:16, 4 s (coordinator, curl) | 223 s | 20 | 480x854 mp4, audio |
+| 720p 9:16, 4 s, `gengoya lipsync --keep-audio` | 200 s | 40 | 720x1280 h264, aac 24 kHz mono |
+
+A dog face lip-syncs fine. One speaker of two via `--prompt`: not tried.
+
+### 16.3 The clip's audio is not the input
+
+Waveform correlation between the clip's audio and the input is 0.06: HappyWan re-voices the
+line. Only the loudness envelope follows it (the mouth is driven by that envelope). Offsets of the
+clip's envelope against the input line, best single lag over +-1.5 s:
+
+| Clip | Best lag | Envelope corr | Speech onset / end vs input |
+|---|---|---|---|
+| happywan 480p (first run) | +330 ms | 0.39 | 0 / +700 ms |
+| seedance-class clip | +530 ms | 0.60 | +220 / +510 ms |
+| happywan 720p (this run) | +610 ms | 0.76 (neighbours at +-50 ms: 0.51 / 0.53) | -10 / +600 ms |
+
+The speech spans 3.2 s in the input and 3.8-3.9 s in the clip, so the model speaks about
+15-20% slower and a single offset cannot fit both ends. `--keep-audio` still uses one offset
+(the spec). A time-stretch of the original (`atempo`) would fit better and alter the voice
+speed; undecided.
+
+### 16.4 Confidence rule (why it is not "corr >= x")
+
+On synthetic speech-like bursts, unrelated 4 s pairs reach envelope correlations of 0.3-0.6
+(median peak 0.33, p95 0.53), so a bare threshold either accepts noise or rejects real clips.
+First rule: corr >= 0.30 and the lag must agree with the speech onset (+-50 ms) and end
+(+-80 ms). It rejected the real 0.76 clip, whose first ~600 ms hold sound that is not the
+line. Current rule: corr >= 0.65, or corr >= 0.30 with onset and end agreement; a peak within
+30 ms of the +-1000 ms window edge is refused. Synthetic check: about 5% of unrelated pairs
+pass, about 90% of re-voiced copies are found at the right lag. Real-clip evidence is three
+points; revisit when more clips exist.
+
+### 16.5 Still open
+
+- Data-URI size limit for long (45 s) audio and large images.
+- One speaker of two steered by `--prompt`.
+- `mp4`/`flac`/`aac` audio inputs (mime by extension) not run live.
+- Whether a stretch of the original beats a single offset by eye.
+

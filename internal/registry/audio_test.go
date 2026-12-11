@@ -66,9 +66,9 @@ func TestMusicSpeechDoNotLeakIntoImageDefaults(t *testing.T) {
 	r, err := Load("")
 	require.NoError(t, err)
 	d, _ := r.DefaultFor("gemini")
-	assert.Equal(t, "nano-banana-2", d)
+	assert.Equal(t, "nano-banana-3", d)
 	v, _ := r.DefaultVideoFor("gemini")
-	assert.Equal(t, "veo-3.1-fast", v)
+	assert.Equal(t, "omni-flash", v)
 }
 
 func TestValidateFormat(t *testing.T) {
