@@ -186,7 +186,8 @@ func TestParseOmniInteractionInline(t *testing.T) {
 	assert.Equal(t, mp4, op.Videos[0].Data)
 	assert.Equal(t, "video/mp4", op.Videos[0].MimeType)
 	assert.Equal(t, CostSourceUsage, op.CostSource)
-	want := 1079*1.5/1e6 + 5793*17.5/1e6 + (630+424)*9.0/1e6
+	// gemini-omni-1.2-flash rates: $1.50 in, $12.00 video out, $9.00 text/thinking out.
+	want := 1079*1.5/1e6 + 5793*12.0/1e6 + (630+424)*9.0/1e6
 	assert.InDelta(t, want, op.CostUSD, 1e-9)
 }
 
@@ -230,13 +231,16 @@ func TestParseOmniInteractionStates(t *testing.T) {
 func TestOmniCostFromUsage(t *testing.T) {
 	_, ok := OmniCostFromUsage(nil)
 	assert.False(t, ok)
-	// 720p, 3s, measured live 2026-10-04: 17,376 video tokens.
+	// 720p, 3s, measured live 2026-10-04: 17,376 video tokens. Priced at the
+	// 1.2 rates: $1.50/1M in, $12.00/1M video out, $9.00/1M other out + thinking.
 	usd, ok := OmniCostFromUsage(&omniUsage{
 		TotalInputTokens: 16, TotalOutputTokens: 17870, TotalThoughtTokens: 233,
 		OutputByModality: []omniTokens{{Modality: "video", Tokens: 17376}},
 	})
 	require.True(t, ok)
-	assert.InDelta(t, 0.31, usd, 0.01)
+	want := 16*1.5/1e6 + 17376*12.0/1e6 + (17870-17376+233)*9.0/1e6
+	assert.InDelta(t, want, usd, 1e-9)
+	assert.InDelta(t, 0.215, usd, 0.001)
 }
 
 func TestOmniInteractionID(t *testing.T) {

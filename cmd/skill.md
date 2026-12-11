@@ -45,16 +45,18 @@ plain directory name — no `/`, `\` or `..`. Override base with `GENGOYA_HOME`
 
 ```yaml
 default_provider: openai
-default_model: gpt-image-2.5-flare  # optional
+default_model: gpt-image-2.6-flare  # optional
 providers:
   openai:
     api_key: sk-...
   gemini:
     api_key: AIza...
+  runway:                # video only (Runway Dev API key)
+    api_key: key_...
 ```
 
 Key resolution: config file → `OPENAI_API_KEY` / (`GEMINI_API_KEY` then
-`GOOGLE_API_KEY`).
+`GOOGLE_API_KEY`) / `RUNWAYML_API_SECRET`. `config show` lists all three, masked.
 
 Optional whole-file registry override: `~/.gengoya/<name>/registry.yaml`.
 
@@ -64,7 +66,7 @@ Optional whole-file registry override: `~/.gengoya/<name>/registry.yaml`.
 
 ```bash
 gengoya generate "a red cube on white" --config myproj
-gengoya generate "logo mark" --config myproj --model nano-banana-2 --out /tmp --name logo
+gengoya generate "logo mark" --config myproj --model nano-banana-3 --out /tmp --name logo
 gengoya generate "hero" --config myproj -n 2 --quality high --json
 ```
 
@@ -82,17 +84,28 @@ as an extra image part (no dedicated mask API).
 
 ### video
 
-Text-to-video (and image-to-video) via Veo or Gemini Omni (both Gemini, same key). Veo is
-long-running (start, poll, download); Omni is one blocking request (~15-45 s; `--detach`
-is refused for it). Either way gengoya downloads the clip and prints its path.
+Text-to-video (and image-to-video) from two providers, picked by the model alias
+(`--model` infers it; no `--model` = `omni-flash`, Gemini):
+
+- **gemini** — Omni 1.2 Flash (Gemini key). One blocking request (~15-45 s;
+  `--detach` is refused for it). **Veo is gone from the Gemini API** (shut down
+  2026-10-22, 404 since); the Gemini-Veo-only flags stay in the CLI but no Gemini
+  registry model uses them.
+- **runway** — Seedance 2.5, Kling 4, Wan 3 and Veo 3.1 behind one Runway Dev key
+  (`--model seedance-2.5`, …). Async task: gengoya polls (≥5 s apart), downloads
+  the clip and prints its path; `--detach` works. **Not live-verified yet** (the
+  account had 0 credits when it was built) — see "Runway models" below.
 
 ```bash
 gengoya video "a red paper boat in a rain puddle" --config myproj --out /tmp
 gengoya video "pan across the scene" --config myproj --image first.png --name pan
 gengoya video "close on the dress" --config myproj --ref dress.png --ref model.png
-gengoya video "waves at dusk" --config myproj --model veo-3.1 --resolution 1080p --json
+gengoya video "waves at dusk" --config myproj --resolution 1080p --duration 12 --json
 gengoya video "marble on a track" --config myproj --model omni-flash --resolution 360p --duration 3
 gengoya video "make the marble blue" --config myproj --model omni-flash --edit <job_id>
+gengoya video "a fox in snow" --config myproj --model seedance-2.5-flash --duration 5
+gengoya video "rain on a window" --config myproj --model veo-3.1-fast --negative "text, watermark"
+gengoya video "animate" --config myproj --model kling-4 --image first.png --ref hero.png
 ```
 
 Video-only flags:
@@ -101,15 +114,15 @@ Video-only flags:
 |---|---|---|
 | `--image <path>` | (none) | First frame → image-to-video |
 | `--last-frame <path>` | (none) | Final frame → interpolation (**requires `--image`**) |
-| `--ref <path>` | (none) | Reference image for subject/style; repeatable, per-model cap |
-| `--negative "<text>"` | (none) | Negative prompt (**Veo only**) |
-| `--resolution 360p\|720p\|1080p\|4k` | model default | Per model; see the table below |
-| `--duration <n>` | model default | Veo takes `4\|6\|8`; Omni `3..10` (default 5) |
-| `--aspect <ratio>` | first declared (`16:9`) | Veo: `16:9\|9:16` (no square) |
-| `--person allow_all\|allow_adult` | (omit) | `personGeneration` (**Veo only**) |
+| `--ref <path>` | (none) | Reference image for subject/style; repeatable, per-model cap (**Omni, Seedance, Kling, Wan; not Runway Veo**) |
+| `--negative "<text>"` | (none) | Negative prompt (**Gemini Veo and Runway `veo-3.1*` only**; error elsewhere) |
+| `--resolution 360p\|480p\|720p\|1080p\|4k` | `720p` (model's first) | Per model; see the tables below |
+| `--duration <n>` | `5` where allowed, else the smallest | Per model: Omni `3..15`, Seedance `4..15`, Kling 4 `3..30`, Kling 4 Flash `3..20`, Wan 3 `2..30`, Veo `4\|6\|8` |
+| `--aspect <ratio>` | first declared (`16:9`) | Omni/Veo `16:9\|9:16`; Seedance `16:9 9:16 1:1 4:3 3:4 21:9`; Kling `16:9 9:16 1:1 21:9`; Wan `16:9 9:16 1:1 4:3 3:4`. Ignored (stderr note) when a first frame fixes the aspect (Kling 4, Wan keyframes) |
+| `--person allow_all\|allow_adult` | (omit) | `personGeneration` (**Gemini Veo only**; error on Runway) |
 | `--edit <mp4\|id>` | (none) | **Omni only.** Edit/extend: a prior interaction id / `job_id` (stateful, verified) or a local mp4 ≤10 s (inline upload; **not available in the EEA, Switzerland or the UK** per Google's limitations — the API answers `content_blocked`; editing clips Omni generated works everywhere) |
-| `--delivery inline\|uri` | auto | **Omni only.** inline ≤720p, `files/` uri for 1080p/4k |
-| `--detach` | false | **Veo only.** Start the job, print the operation name, exit |
+| `--delivery inline\|uri` | auto | **Omni only** (error on Runway). inline ≤720p, `files/` uri for 1080p/4k |
+| `--detach` | false | **Runway and Gemini Veo; refused for Omni.** Start the job, print the operation name, exit |
 | `--poll-interval <dur>` | `10s` | Operation poll cadence |
 | `--timeout <dur>` | `15m` | Give up waiting (`0` = no limit) |
 | `--poster-frames <n>` | `4` | PNG contact sheet next to the clip (`0` = off; `1` = single frame) |
@@ -125,14 +138,21 @@ Constraint errors are raised **before** the API call, e.g.
 
 | Alias | Provider | Resolutions | Duration | Audio | Billing |
 |---|---|---|---|---|---|
-| `veo-3.1-fast` (default) | gemini | 720p/1080p/4k | 4/6/8 | always | $0.10–0.30/s |
-| `veo-3.1` | gemini | 720p/1080p/4k | 4/6/8 | always | $0.40–0.60/s |
-| `veo-3.1-lite` | gemini | 720p/1080p | 4/6/8 | always | $0.05–0.08/s |
-| `omni-flash` | gemini | 360p/720p/1080p/4k | 3–10 (any int) | always | tokens: ~$0.034/s 360p, $0.101/s 720p, $0.152/s 1080p (4k unverified) |
+| `omni-flash` (default, `gemini-omni-1.2-flash`) | gemini | 360p/720p/1080p/4k | 3–15 (any int) | always | tokens: ~$0.023/s 360p, $0.070/s 720p, $0.104/s 1080p, $0.209/s 4k |
+| `seedance-2.5` (`seedance2_5`) | runway | 480p/720p/1080p/4k | 4–30 | default on | $0.20 / 0.30 / 0.68 / 1.10 per s; **min $0.80** per clip |
+| `seedance-2.5-flash` (`seedance2_5_flash`) | runway | 480p/720p | 4–30 | default on | $0.13 / 0.20 per s; **min $0.52** per clip |
+| `kling-4` (`kling_4`) | runway | 720p/1080p | 3–30 | always | $0.157 / 0.235 per s (list; the promo ended 2026-11-30) |
+| `kling-4-flash` (`kling_4_flash`) | runway | 720p | 3–20 | always | $0.094 per s; **min $0.29** per clip |
+| `wan-3` (`wan3`) | runway | 480p/720p/1080p | 2–30 | model default | $0.05 / 0.10 / 0.20 per s |
+| `veo-3.1` (`veo3.1`) | runway | 720p/1080p | 4, 6, 8 | default on | $0.40 per s |
+| `veo-3.1-fast` (`veo3.1_fast`) | runway | 720p/1080p | 4, 6, 8 | default on | $0.15 per s |
 
-Veo and Omni have no square format (`16:9` / `9:16` only). Audio is always generated.
+Runway: 1 credit = $0.01. The default model for `--provider runway` (no `--model`) is `seedance-2.5-flash`.
+A default 5 s `seedance-2.5` clip ($1.50) trips the $1 confirm guard on a TTY (agents are never prompted).
 
-Omni notes: 360p is the cheap draft tier (3 s ≈ $0.11). `--negative` and `--person`
+720p is Omni's native output; 1080p/4k are upscaled. No square format (`16:9` / `9:16` only). Audio is always generated.
+
+Omni notes: 360p is the cheap draft tier (3 s ≈ $0.08, 12 s ≈ $0.29 live). `--negative` and `--person`
 error (put negations in the prompt). `--image` alone is the first frame; add
 `--last-frame` to interpolate; `--ref` images and `--image` cannot be mixed. Edits
 chain: each result is a new interaction, so `--edit <job_id>` of an edit works too.
@@ -141,12 +161,39 @@ with `--edit` (not live-tested). `--detach` is refused for Omni (a background
 interaction cannot be fetched with an API key); just wait the ~15-45 s. Omni job ids are hashed to
 ≤64 chars; `jobs status/fetch` accept them like any other.
 
+#### Runway models (`provider: runway`)
+
+Key: `providers.runway.api_key` or `RUNWAYML_API_SECRET`. Sent only to
+`api.dev.runwayml.com` (bearer; redacted in `--verbose`); the expiring output URLs
+are a CDN and are downloaded with **no credentials**. Flags are checked **before**
+any request, per the model's schema in the registry:
+
+| Flag | Wire (Runway) |
+|---|---|
+| prompt | `promptText` (required; Veo caps it at 1000 chars) |
+| *(no `--image`/`--ref`)* | `POST /v1/text_to_video` |
+| `--image` | `image_to_video`; first frame. Veo/Seedance/Wan/Kling-Flash: `promptImage: [{uri, position:first}]`; Kling 4: bare string |
+| `--last-frame` | adds `{uri, position:last}`; **Veo, Seedance, Wan only** (error on Kling 4 / Kling 4 Flash) |
+| `--ref` | **Seedance, Wan**: `promptImage` entries without `position` (`image_to_video`; cannot be mixed with `--image`/`--last-frame` → error). **Kling 4 / Flash**: `references` (beside `--image` on `image_to_video`, or alone on `text_to_video`). **Veo**: error (no reference images) |
+| `--negative` | `negativePrompt` (Veo only; error elsewhere) |
+| `--resolution` + `--aspect` | the model's `ratio` string, from registry data (e.g. Seedance 720p 16:9 = `1280:720`). With a first frame Kling 4 uses `auto_720p`/`auto_1080p` and Wan keyframes `auto_*` (aspect follows the frame) |
+| `--duration` | `duration` (integer) |
+| `--person`, `--edit`, `--delivery` | error — Gemini-only |
+
+Audio, seed, draft and output format are never sent (each model's default:
+audio on). `--detach` prints `runway/tasks/<uuid>`; `jobs status|fetch` take that
+or the job id (the uuid) and route to Runway by the provider on the job record.
+Status: `PENDING`/`THROTTLED`/`RUNNING` keep waiting; `FAILED`/`CANCELLED` exit
+non-zero with `failureCode` and `failure`. Cost: the pre-call estimate is
+`max(duration × $/s, min)`; after success the real `cost.credits/100` is reported
+(`cost_source: "usage"`). Kling 4 `4k` is not offered (Runway publishes no price).
+
 `--json` payload:
 
 ```json
 {"videos": [{"path": "/tmp/waves.mp4", "poster": "/tmp/waves-poster.png",
              "bytes": 2064105, "mime": "video/mp4"}],
- "model": "veo-3.1-fast", "api_id": "veo-3.1-fast-generate-preview",
+ "model": "omni-flash", "api_id": "gemini-omni-1.2-flash",
  "provider": "gemini", "resolution": "720p", "duration_seconds": "8",
  "aspect": "16:9", "operation": "models/…/operations/<id>", "job_id": "<id>",
  "state": "fetched", "cost_estimate_usd": 0.8, "cost_source": "registry",
@@ -219,7 +266,8 @@ gengoya jobs status "$op" --config myproj      # single poll: pending|done|faile
 gengoya jobs fetch "$op" --config myproj       # wait, download, write, print paths
 ```
 
-`jobs status`/`jobs fetch` take a job id **or** a full operation name. `fetch`
+`jobs status`/`jobs fetch` take a job id **or** a full operation name
+(`models/…/operations/<id>`, `interactions/<id>`, `runway/tasks/<uuid>`). `fetch`
 reuses the recorded settings unless `--out` / `--name` / `--poster-frames`
 override them, and an already-fetched job re-prints its recorded paths without
 re-downloading. `fetch` also honours `--poll-interval` / `--timeout`.
@@ -249,16 +297,16 @@ gengoya version
 | Flag | Default | Meaning |
 |---|---|---|
 | `--config <name>` | `$GENGOYA_CONFIG` | **Required.** Profile under `~/.gengoya/<name>/` |
-| `--provider openai\|gemini` | profile default | Override provider |
+| `--provider openai\|gemini\|runway` | profile default | Override provider (`runway` = video only) |
 | `--model <alias>` | provider default | Registry alias; infers provider |
 | `--out <dir>` | `.` | Output directory (created if missing) |
 | `--name <base>` | slug from prompt | Basename (no extension) |
 | `-n <count>` | `1` | Number of images |
 | `--size <WxH\|auto\|1K\|2K\|4K\|512>` | model default | OpenAI: WxH/`auto`. Gemini: WxH aliases or `1K`/`2K`/`4K`/`512` → `imageConfig` |
 | `--aspect <ratio>` | (none) | Gemini only (`1:1`, `16:9`, `9:16`, …). With `--size auto` → aspect + `1K` |
-| `--quality low\|medium\|high\|xhigh\|max\|auto` | model default | OpenAI only; ignored for Gemini (stderr note). `xhigh`/`max` are **gpt-image-2.5 only** |
+| `--quality low\|medium\|high\|xhigh\|max\|auto` | model default | OpenAI only; ignored for Gemini (stderr note). `xhigh`/`max` are **gpt-image-2.5/2.6 only** |
 | `--format png\|jpeg\|webp` | `png` | OpenAI `output_format`. Gemini: not sent (API has no request mime); file ext follows response mime |
-| `--background auto\|transparent\|opaque` | (omit) | OpenAI only. `transparent` works on the gpt-image-2.5 pair (png/webp); **unsupported on gpt-image-2**, which is why 2.5 is the default |
+| `--background auto\|transparent\|opaque` | (omit) | OpenAI only. `transparent` works on the gpt-image-2.5/2.6 models (png/webp); **unsupported on gpt-image-2** |
 | `--compression 0..100` | (omit) | OpenAI jpeg/webp only |
 | `--moderation auto\|low` | (omit) | OpenAI only |
 | `--json` | false | JSON object on stdout instead of path lines |
@@ -301,14 +349,13 @@ prefers `usage` token rates from the registry (`cost_source: "usage"` in
 `--json`); otherwise falls back to `price_per_img`. Gemini always uses registry
 per-image. Guard threshold **$0.50**.
 
-Video: Veo is billed per **output second**, `cost_source: "registry"`. Omni is billed per
-token; the pre-call estimate is `duration × price_per_sec` and the reported cost
-(stderr line, `--json` `cost_estimate_usd`) is recomputed from the response usage with
-`cost_source: "usage"`.
+Video: the pre-call estimate is `duration × price_per_sec`, floored at the model's
+minimum charge (Runway: Seedance $0.80 / Flash $0.52, Kling 4 Flash $0.29). After the
+call the cost is the provider's own figure, `cost_source: "usage"` (stderr line,
+`--json` `cost_estimate_usd`): Omni recomputes it from the response usage (billed per
+token, $12/1M video out); Runway reports `cost.credits/100` (1 credit = $0.01).
 
-- Veo (USD) — `duration × price_per_sec[resolution]`, guard threshold **$1.00**
-  (one default clip costs more than a whole image batch). A `veo-3.1` 8s/1080p
-  clip is $3.20.
+- Video guard threshold **$1.00**. A 15 s 1080p Omni clip is ~$1.56.
 
 Music: flat per song/clip ($0.08 / $0.04 / $0.08), `cost_source: "registry"`.
 Speech: real token usage (text in $0.50/1M; audio out $9.00/1M flash, $6.00/1M lite,
@@ -327,26 +374,29 @@ prompts — the cost is reported on stderr instead. `--yes` skips the prompt.
   chunking, Lyria RealTime — not implemented. A designed `voice_…` id works in `--voice`.
 - **OpenAI video (Sora 2)** — deliberately not implemented: the Videos API and
   all `sora-2*` models shut down **2026-09-24** with no announced replacement.
+- **Veo** — shut down on the Gemini API 2026-10-22; GA Veo lives on Vertex/Agent
+  Platform (GCP project auth), not wired.
 
 ## Models (embedded registry)
 
-Image — OpenAI: `gpt-image-2.5-flare` (default), `gpt-image-2.5-sunburst`,
-`gpt-image-2`, `gpt-image-1.5`, `gpt-image-1`, `gpt-image-1-mini`  
-Image — Gemini: `nano-banana-2` (default), `nano-banana-pro`, `nano-banana-2-lite`, `nano-banana`  
-Video — Gemini (Veo): `veo-3.1-fast` (default), `veo-3.1`, `veo-3.1-lite`  
-Video — Gemini (Omni, Interactions API): `omni-flash` (`gemini-omni-1.1-flash`)  
+Image — OpenAI: `gpt-image-2.6-flare` (default), `gpt-image-2.6-sunburst`,
+`gpt-image-2.5-flare`, `gpt-image-2.5-sunburst`, `gpt-image-2`  
+Image — Gemini: `nano-banana-3` (default), `nano-banana-2.1`, `nano-banana-pro`, `nano-banana-2`, `nano-banana-2-lite`, `nano-banana`  
+Video — Gemini (Omni, Interactions API): `omni-flash` (`gemini-omni-1.2-flash`, default)  
 Music — Gemini (Lyria): `lyria-3.5` (default), `lyria-3-clip-preview`, `lyria-3-pro-preview`  
 Speech — Gemini (TTS): `gemini-3.8-flash-tts` (default), `gemini-3.8-flash-lite-tts`  
 
-Picking an OpenAI model: `gpt-image-2.5-flare` for everything by default — it is
-both faster and cheaper than `gpt-image-2` at equal quality (1K high: $0.053 vs
-$0.211). Reach for `gpt-image-2.5-sunburst` when an **edit** has to land exactly;
-it costs the same per token and only trades latency. `xhigh` and `max` exist on
-the 2.5 pair only: `max` matches `gpt-image-2 high` in tokens and price.
+Picking an OpenAI model: `gpt-image-2.6-flare` for everything by default — same
+token price as 2.5, ~50% faster, better layouts; far cheaper than `gpt-image-2` at
+equal quality (1K high: $0.053 vs $0.211). Reach for `gpt-image-2.6-sunburst` when an
+**edit** has to land exactly; it costs the same per token and only trades latency.
+`xhigh` and `max` exist on the 2.5/2.6 models only.
+
+Picking a Gemini model: `nano-banana-3` (default) — newest and, at $0.034 @1K, half
+the price of `nano-banana-2`; `nano-banana-pro` for dense text/brand work.
 
 Run `gengoya models --config <name> [--kind video|music|speech]` for api_id, ops, and price
-notes. Image prices are rough; Veo per-second rates are
-exact per Google's published price list.
+notes. Image prices are rough; Omni's real cost is read from the response usage.
 
 ## Agent workflow
 
@@ -367,8 +417,4 @@ gengoya music "folk song about cats avoiding puddles" --config myproj --out /tmp
 #   /tmp/cats.txt   ← lyrics / structure
 gengoya speak "Hello there" --config myproj --out /tmp --name hello   # → /tmp/hello.wav
 
-# long jobs without blocking the agent
-op=$(gengoya video "a storm rolling over a lake" --config myproj --detach --out /tmp)
-# …do other work…
-gengoya jobs fetch "$op" --config myproj
 ```

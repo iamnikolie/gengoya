@@ -1,0 +1,61 @@
+# Test fixture: the retired Veo 3.1 family, frozen as it was in the embedded
+# registry (HEAD before 2026-12-11). Veo left the Gemini API, but its definitions
+# are the only ones that exercise duration_by_resolution, ref_requires_duration,
+# max_ref_images and tiered per-resolution pricing in the generic video
+# validation code. Load with registry.Parse; never embed.
+video_defaults:
+  gemini: veo-3.1-fast
+
+models:
+  veo-3.1:
+    provider: gemini
+    kind: video
+    api_id: veo-3.1-generate-preview
+    ops: [video]
+    resolutions: [720p, 1080p, 4k]
+    durations: ["8", "6", "4"]
+    aspect_ratios: ["16:9", "9:16"]
+    duration_by_resolution:
+      1080p: "8"
+      4k: "8"
+    ref_requires_duration: "8"
+    max_ref_images: 3
+    price_note: "$0.40/s 720p+1080p, $0.60/s 4k; audio incl."
+    price_per_sec:
+      720p: 0.40
+      1080p: 0.40
+      4k: 0.60
+  veo-3.1-fast:
+    provider: gemini
+    kind: video
+    api_id: veo-3.1-fast-generate-preview
+    ops: [video]
+    resolutions: [720p, 1080p, 4k]
+    durations: ["8", "6", "4"]
+    aspect_ratios: ["16:9", "9:16"]
+    duration_by_resolution:
+      1080p: "8"
+      4k: "8"
+    ref_requires_duration: "8"
+    max_ref_images: 3
+    price_note: "$0.10/s 720p, $0.12/s 1080p, $0.30/s 4k; audio incl."
+    price_per_sec:
+      720p: 0.10
+      1080p: 0.12
+      4k: 0.30
+  veo-3.1-lite:
+    provider: gemini
+    kind: video
+    api_id: veo-3.1-lite-generate-preview
+    ops: [video]
+    resolutions: [720p, 1080p]
+    durations: ["8", "6", "4"]
+    aspect_ratios: ["16:9", "9:16"]
+    duration_by_resolution:
+      1080p: "8"
+    ref_requires_duration: "8"
+    max_ref_images: 3
+    price_note: "cheapest; $0.05/s 720p, $0.08/s 1080p; no 4k"
+    price_per_sec:
+      720p: 0.05
+      1080p: 0.08

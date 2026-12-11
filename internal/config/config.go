@@ -11,7 +11,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// ProviderKeys holds the API key for a single image provider.
+// ProviderKeys holds the API key for a single provider (openai, gemini, runway).
 type ProviderKeys struct {
 	APIKey string `yaml:"api_key"`
 }
@@ -43,6 +43,8 @@ func (c *Config) APIKey(provider string) string {
 		return firstEnv("OPENAI_API_KEY")
 	case "gemini":
 		return firstEnv("GEMINI_API_KEY", "GOOGLE_API_KEY")
+	case "runway":
+		return firstEnv("RUNWAYML_API_SECRET")
 	}
 	return ""
 }

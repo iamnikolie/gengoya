@@ -26,8 +26,10 @@ internal/
   config/      ~/.gengoya/<profile>/config.yaml, GENGOYA_HOME
   registry/    embedded registry.yaml + Lookup/Validate (image + kind: video|music|speech)
   client/      HTTP (300s, 429/5xx backoff, verbose redaction); DoBinary for video bytes
-  provider/    OpenAI + Gemini behind Provider; Veo + Omni behind VideoProvider
-               (omni.go; GeminiVideo routes by model / "interactions/" operation prefix)
+  provider/    OpenAI + Gemini behind Provider; Veo + Omni + Runway behind VideoProvider
+               (omni.go; GeminiVideo routes by model / "interactions/" operation prefix;
+               runway.go = Runway Dev, operation "runway/tasks/<uuid>"; a job routes to its
+               provider by the name on its record via cmd/root.go videoProviderFor)
                audio.go (Lyria music + Gemini TTS on the Gemini struct) + wav.go
                cmd/music.go / speak.go / audio.go = the music + speech surface
   jobs/        detached video job records (~/.gengoya/<profile>/jobs/*.json)
@@ -42,6 +44,26 @@ internal/
 - `make test` / `make vet` must stay green (CI: `.github/workflows/ci.yml`, gofmt + vet + test -race on Linux and macOS)
 - **Model ids and their caps/prices are data** (`registry.yaml`), never Go constants —
   this now covers video `resolutions` / `durations` / `price_per_sec` too
+
+## Model catalogue re-verified 2026-12-11
+
+- **Veo is gone from the Gemini API** (all `veo-3.1*-generate-preview` 404 since
+  2026-10-22). Registry entries removed; `omni-flash` is the video default. Veo
+  provider code, `--negative`/`--person`/`--detach` and `jobs` stay (Vertex GA
+  Veo or an aggregator could reuse the start → poll → download seam — Runway Dev
+  now is that aggregator); Veo-shaped validation tests run on
+  `internal/registry/testdata/veo.yaml`. The aliases `veo-3.1` / `veo-3.1-fast` in
+  the embedded registry are **Runway's**, not Gemini's.
+- `omni-flash` → `gemini-omni-1.2-flash` (GA 2026-11-05): 3–15 s, $12/1M video
+  out (was $17.50). 12 s @360p live = $0.29. 1.1 routes to 1.2 since 2026-12-03.
+- OpenAI: `gpt-image-1`, `-1-mini`, `-1.5` no longer listed → removed.
+  `gpt-image-2.6-flare` / `-sunburst` added (same token prices as 2.5); flare 2.6
+  is the default. Live-rendered 1024 low.
+- Gemini: `nano-banana-3` (default) and `nano-banana-2.1` added, $30/1M image out
+  (1K $0.0336) — half Nano Banana 2's price. Both live-rendered at 1K. NB3's 8K
+  upscale tier not wired.
+- How to re-verify: `GET /v1/models` (OpenAI) and `GET /v1beta/models` (Gemini)
+  with the profile keys; a dead id 404s on `GET /v1beta/models/<id>`.
 
 ## Model catalogue re-verified 2026-09-16
 
@@ -62,15 +84,15 @@ internal/
   working shapes. `durationSeconds` must be a **number** (docs show a string), and
   image inputs use flat `{"bytesBase64Encoded","mimeType"}` — `inlineData` is
   rejected outright. See SPEC §12.5 before touching `BuildVeoRequest`.
-- Only the `veo-3.1` family is served; `veo-2`/`veo-3` were shut down 2026-06-30.
-  Verify with `curl -H "x-goog-api-key: $KEY" .../v1beta/models` before adding one.
+- No Veo is served on the Gemini API any more (veo-2/3 off 2026-06-30, 3.1
+  previews off 2026-10-22). Verify with `curl -H "x-goog-api-key: $KEY" .../v1beta/models` before adding one.
 - Video billing is per output second → its own cost guard ($1.00, not $0.50).
 
 ## Omni video gotchas (live-verified 2026-10-04)
 
 - `gemini-omni-1.1-flash` uses `POST /v1beta/interactions`, not predictLongRunning.
   `response_format.duration` must be a Duration **string** (`"3s"`); `"3"`/`3` →
-  `Invalid input at 'response_format'`. Range 3–10s enforced server side.
+  `Invalid input at 'response_format'`. Range 3–15s on 1.2 (3–10s on 1.1).
 - Default path is ONE blocking POST (clip inline in `steps[].content[]`); `Omni.Start`
   parks the result so Poll needs no GET. `--detach` is refused for Omni: a
   background interaction can't be read back with an API key (`GET /interactions/{id}`
@@ -80,6 +102,39 @@ internal/
   720p 5,792, 1080p 8,688. 4k never run live. See SPEC §13, RESEARCH §12.
 - `Redact` once logged `x-goog-api-key` unredacted under `--verbose` (value-only
   match, new-style `AQ.` keys); fixed — redact the whole `name: value` line.
+
+## Runway gotchas (live-verified 2026-12-11)
+
+Built from Runway's OpenAPI reference + pricing page, then run live on every model
+(one cheap clip each, ~$3.50 total): `wan-3` 480p 3s $0.15, `kling-4-flash` 3s $0.29,
+`seedance-2.5-flash` 480p 4s $0.52 (also with `--image`), `seedance-2.5` 480p 4s $0.80,
+`veo-3.1-fast` 720p 4s $0.60, `kling-4` 720p 3s $0.48; `--detach` + `jobs fetch` on
+`wan-3`. `SUCCEEDED` carries `cost.credits` and it matched the registry estimate every
+time. Latency 35-160 s. SPEC §15, RESEARCH §15.
+
+- Key `providers.runway.api_key` / `RUNWAYML_API_SECRET`; `Authorization: Bearer` +
+  required `X-Runway-Version: 2024-11-06`. The key goes **only** to
+  `api.dev.runwayml.com`; `output[0]` is an expiring CDN URL fetched with no credential
+  at all (`Runway.Download`; https only). Task ids are validated as uuids before they
+  are joined into a URL (`RunwayTaskID`), like Veo's `keyedURL`.
+- Body is a union keyed by `model`; **only the schema's own fields are valid**, so
+  everything model-specific is registry data (`ratios`, `frame_ratios`, `image_positions`,
+  `ref_field`, `negative_prompt`, `min_cost`) and `BuildRunwayRequest` sends nothing else.
+  No audio/seed/draft/outputFormat/hdr is ever sent.
+- Endpoint: `image_to_video` with a first frame or Seedance/Wan `--ref`; else
+  `text_to_video`. Kling `--ref` without `--image` must use `text_to_video` +
+  `references` (its `image_to_video` demands a first frame).
+- Kling 4 `image_to_video` only takes `ratio: auto_720p|auto_1080p|auto_4k` and its
+  `promptImage` is `array of unknown`: first frame goes in as a bare string, `--last-frame`
+  is refused. Wan keyframes must use `auto_*` too. `frame_ratios` carries those; the
+  aspect then follows the frame and `--aspect` draws a stderr note.
+- Seedance 2.5 / Flash duration is 4-30 s (live 400 messages; not in the schema). Kling 4 `4k` has
+  no published price → left out of the registry. Veo prompt cap is 1000 chars (API-side).
+- THROTTLED/PENDING/RUNNING = still waiting; poll floor 5 s (`Runway.MinPoll`);
+  FAILED/CANCELLED carry `failureCode` + `failure`. `POST` is `DoOnce` (never re-sent on
+  5xx). Realized cost = `cost.credits/100`, `cost_source: usage`.
+- Minimum charges (Seedance $0.80, Flash $0.52, Kling 4 Flash $0.29) are `min_cost` and
+  feed the estimate + $1 guard. Kling 4 prices are **list** (the 20% promo ended 2026-11-30).
 
 ## Music + speech gotchas (live-verified 2026-10-04)
 

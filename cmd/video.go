@@ -34,8 +34,9 @@ var (
 var videoCmd = &cobra.Command{
 	Use:   "video [prompt]",
 	Short: "Generate a video from a text prompt (and optional first frame)",
-	Long: `Generate a video with Veo or Gemini Omni (Gemini). The job is long-running: by default
-gengoya waits for it, downloads the clip, and prints its path.
+	Long: `Generate a video with Gemini Omni / Veo (Gemini) or a Runway model (Seedance, Kling, Wan,
+Veo via Runway). The job is long-running: by default gengoya waits for it, downloads the clip,
+and prints its path.
 
 With --detach the operation name is printed instead and the job is recorded;
 collect it later with 'gengoya jobs fetch <id>'.
@@ -112,14 +113,19 @@ printed after the video path.`,
 
 		// Build the request body now (pure, no network) so a refused flag
 		// combination fails before the cost prompt, not after the user agreed.
-		build := provider.BuildVeoRequest
-		if provider.IsOmniModel(sel.Model.APIID) {
-			build = provider.BuildOmniRequest
-		} else if videoDelivery != "" {
+		if videoDelivery != "" && !provider.IsOmniModel(sel.Model.APIID) {
 			return fmt.Errorf("--delivery is supported by Omni models only (e.g. --model omni-flash)")
 		}
-		if _, err := build(req); err != nil {
+		if err := provider.CheckVideoRequest(req); err != nil {
 			return err
+		}
+		// With a first frame some Runway models (Kling 4, Wan keyframes) follow
+		// the frame's own aspect: --aspect has no effect there.
+		if _, follows, err := registry.VideoRatio(sel.Model, res, aspect, len(req.Image) > 0); err == nil && follows {
+			if aspectFlag != "" {
+				fmt.Fprintf(stderr, "note: --aspect ignored: %s follows the first frame's aspect\n", sel.Alias)
+			}
+			aspect = "auto"
 		}
 
 		est := registry.EstimateVideoCost(sel.Model, res, dur)
@@ -332,11 +338,11 @@ func init() {
 	videoCmd.Flags().StringVar(&videoDelivery, "delivery", "", "Omni: inline|uri clip delivery (default: inline <=720p, uri above)")
 	videoCmd.Flags().StringVar(&videoImagePath, "image", "", "first frame image (image-to-video)")
 	videoCmd.Flags().StringVar(&videoLastFramePath, "last-frame", "", "final frame image (interpolation; requires --image)")
-	videoCmd.Flags().StringArrayVar(&videoRefPaths, "ref", nil, "reference image for style/subject (repeatable)")
-	videoCmd.Flags().StringVar(&videoNegative, "negative", "", "negative prompt")
+	videoCmd.Flags().StringArrayVar(&videoRefPaths, "ref", nil, "reference image for style/subject (repeatable; Omni, Seedance, Kling, Wan)")
+	videoCmd.Flags().StringVar(&videoNegative, "negative", "", "negative prompt (Gemini Veo and Runway veo-3.1 models only)")
 	videoCmd.Flags().StringVar(&videoResolution, "resolution", "", "360p|720p|1080p|4k, per model (model default if omitted)")
-	videoCmd.Flags().StringVar(&videoDuration, "duration", "", "clip length in seconds; per model (Veo 4|6|8; Omni see 'gengoya models')")
-	videoCmd.Flags().StringVar(&videoPerson, "person", "", "personGeneration: allow_all|allow_adult (Veo only)")
+	videoCmd.Flags().StringVar(&videoDuration, "duration", "", "clip length in seconds; per model (see 'gengoya models --kind video')")
+	videoCmd.Flags().StringVar(&videoPerson, "person", "", "personGeneration: allow_all|allow_adult (Gemini Veo only)")
 	videoCmd.Flags().BoolVar(&videoDetach, "detach", false, "start the job, print the operation name, and exit")
 	videoCmd.Flags().DurationVar(&videoPollInterval, "poll-interval", 10*time.Second, "operation poll interval")
 	videoCmd.Flags().DurationVar(&videoTimeout, "timeout", 15*time.Minute, "give up waiting after this long (0 = no limit)")

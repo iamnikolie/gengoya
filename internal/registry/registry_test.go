@@ -22,11 +22,16 @@ func TestLoadEmbedded(t *testing.T) {
 
 	alias, ok := r.DefaultFor("openai")
 	require.True(t, ok)
-	assert.Equal(t, "gpt-image-2.5-flare", alias)
+	assert.Equal(t, "gpt-image-2.6-flare", alias)
 
 	alias, ok = r.DefaultFor("gemini")
 	require.True(t, ok)
-	assert.Equal(t, "nano-banana-2", alias)
+	assert.Equal(t, "nano-banana-3", alias)
+
+	gm3, ok := r.Lookup("nano-banana-3")
+	require.True(t, ok)
+	assert.Equal(t, "gemini", gm3.Provider)
+	assert.Equal(t, "gemini-nano-banana-3", gm3.APIID)
 
 	gm, ok := r.Lookup("nano-banana-2")
 	require.True(t, ok)
@@ -110,18 +115,22 @@ func TestValidateQuality(t *testing.T) {
 	assert.NoError(t, ValidateQuality(ignored, "high"))
 }
 
-// TestGPTImage25Ladder pins the one thing that separates the 2.5 pair from every
-// earlier GPT Image model: two extra quality steps above high. The live API's
-// enum error still names only low/medium/high/auto, so the registry is the
-// contract here, not the error string.
+// TestGPTImage25Ladder pins the one thing that separates the 2.5 and 2.6 pairs
+// from every earlier GPT Image model: two extra quality steps above high. The
+// live API's enum error still names only low/medium/high/auto, so the registry
+// is the contract here, not the error string.
 func TestGPTImage25Ladder(t *testing.T) {
 	r, err := Load("")
 	require.NoError(t, err)
 
-	for _, alias := range []string{"gpt-image-2.5-flare", "gpt-image-2.5-sunburst"} {
+	for _, alias := range []string{
+		"gpt-image-2.6-flare", "gpt-image-2.6-sunburst",
+		"gpt-image-2.5-flare", "gpt-image-2.5-sunburst",
+	} {
 		m, ok := r.Lookup(alias)
 		require.True(t, ok, alias)
 		assert.Equal(t, "openai", m.Provider)
+		assert.Equal(t, alias, m.APIID)
 		assert.Equal(t, SizeModeFlexible, m.SizeMode, "%s takes arbitrary WxH", alias)
 		assert.NoError(t, ValidateQuality(m, "xhigh"), alias)
 		assert.NoError(t, ValidateQuality(m, "max"), alias)
@@ -129,13 +138,17 @@ func TestGPTImage25Ladder(t *testing.T) {
 		assert.InDelta(t, 30.0, m.PriceImageOut, 1e-9, "%s bills image output at $30/1M", alias)
 	}
 
-	// The ladder stops at high everywhere else, 2.x included.
-	for _, alias := range []string{"gpt-image-2", "gpt-image-1.5", "gpt-image-1", "gpt-image-1-mini"} {
-		m, ok := r.Lookup(alias)
-		require.True(t, ok, alias)
-		assert.NoError(t, ValidateQuality(m, "high"), alias)
-		assert.Error(t, ValidateQuality(m, "xhigh"), alias)
-		assert.Error(t, ValidateQuality(m, "max"), alias)
+	// The ladder stops at high on the plain 2.x flagship.
+	m, ok := r.Lookup("gpt-image-2")
+	require.True(t, ok)
+	assert.NoError(t, ValidateQuality(m, "high"))
+	assert.Error(t, ValidateQuality(m, "xhigh"))
+	assert.Error(t, ValidateQuality(m, "max"))
+
+	// gpt-image-1, -1-mini and -1.5 are no longer served and were dropped.
+	for _, alias := range []string{"gpt-image-1.5", "gpt-image-1", "gpt-image-1-mini"} {
+		_, ok := r.Lookup(alias)
+		assert.False(t, ok, "%s is retired and must not be in the embedded registry", alias)
 	}
 }
 

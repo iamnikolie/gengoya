@@ -2,8 +2,10 @@ package client
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -121,4 +123,73 @@ func TestDoOnceRetriesOn429(t *testing.T) {
 	_, code, err := c.DoOnce(context.Background(), http.MethodPost, srv.URL, []byte("{}"), nil)
 	require.NoError(t, err)
 	assert.Equal(t, 200, code)
+}
+
+// captureStderr runs f with os.Stderr redirected and returns what it wrote.
+func captureStderr(t *testing.T, f func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	old := os.Stderr
+	os.Stderr = w
+	done := make(chan string)
+	go func() {
+		b, _ := io.ReadAll(r)
+		done <- string(b)
+	}()
+	func() {
+		defer func() { os.Stderr = old }()
+		f()
+	}()
+	require.NoError(t, w.Close())
+	return <-done
+}
+
+// A Runway key is sent as a bearer token; --verbose must never print it, in
+// the header dump, the URL, or an echoed body.
+func TestVerboseRedactsRunwayBearer(t *testing.T) {
+	const key = "key_0123456789abcdef0123456789abcdef"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"echo":"` + r.Header.Get("Authorization") + `"}`))
+	}))
+	defer srv.Close()
+
+	c := New()
+	c.Verbose = true
+	c.AddSecret(key)
+	out := captureStderr(t, func() {
+		_, _, err := c.Do(context.Background(), http.MethodGet, srv.URL+"/v1/tasks/x?k="+key, nil, map[string]string{
+			"Authorization":    "Bearer " + key,
+			"X-Runway-Version": "2024-11-06",
+		})
+		require.NoError(t, err)
+	})
+	assert.NotContains(t, out, key, "the key must not reach the verbose log")
+	assert.NotContains(t, out, "0123456789abcdef")
+	assert.Contains(t, out, "Authorization: Bearer ***")
+	assert.Contains(t, out, "X-Runway-Version: 2024-11-06", "non-secret headers stay readable")
+
+	// Even without AddSecret the bearer header line itself is masked.
+	quiet := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{}`)) }))
+	defer quiet.Close()
+	c2 := New()
+	c2.Verbose = true
+	out = captureStderr(t, func() {
+		_, _, err := c2.Do(context.Background(), http.MethodGet, quiet.URL, nil, map[string]string{"Authorization": "Bearer " + key})
+		require.NoError(t, err)
+	})
+	assert.NotContains(t, out, key)
+	assert.Contains(t, out, "Authorization: Bearer ***")
+}
+
+func TestRedirectDropsRunwayBearerOnOtherHost(t *testing.T) {
+	dst, hits, withKey := sink(t)
+	src := redirector(t, false, dst.URL)
+	c := New()
+	_, _, err := c.Do(context.Background(), http.MethodGet, src.URL+"/clip.mp4", nil, map[string]string{
+		"Authorization": "Bearer key_0123456789abcdef", "X-Runway-Version": "2024-11-06",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), hits.Load())
+	assert.Zero(t, withKey.Load())
 }

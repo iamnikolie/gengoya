@@ -34,22 +34,22 @@ func TestResolveModelFlag(t *testing.T) {
 
 func TestResolveProviderOnly(t *testing.T) {
 	reg := testReg(t)
-	cfg := &config.Config{DefaultProvider: "openai", DefaultModel: "gpt-image-1"}
+	cfg := &config.Config{DefaultProvider: "openai", DefaultModel: "gpt-image-2"}
 
 	sel, err := resolveModelProvider(reg, cfg, "", "gemini")
 	require.NoError(t, err)
 	assert.Equal(t, "gemini", sel.Provider)
-	assert.Equal(t, "nano-banana-2", sel.Alias) // registry default, not profile model
+	assert.Equal(t, "nano-banana-3", sel.Alias) // registry default, not profile model
 }
 
 func TestResolveNeitherUsesProfile(t *testing.T) {
 	reg := testReg(t)
-	cfg := &config.Config{DefaultProvider: "openai", DefaultModel: "gpt-image-1-mini"}
+	cfg := &config.Config{DefaultProvider: "openai", DefaultModel: "gpt-image-2"}
 
 	sel, err := resolveModelProvider(reg, cfg, "", "")
 	require.NoError(t, err)
 	assert.Equal(t, "openai", sel.Provider)
-	assert.Equal(t, "gpt-image-1-mini", sel.Alias)
+	assert.Equal(t, "gpt-image-2", sel.Alias) // not the registry default (2.6-flare)
 }
 
 func TestResolveNeitherFallsBackToRegistryDefault(t *testing.T) {
@@ -58,7 +58,7 @@ func TestResolveNeitherFallsBackToRegistryDefault(t *testing.T) {
 
 	sel, err := resolveModelProvider(reg, cfg, "", "")
 	require.NoError(t, err)
-	assert.Equal(t, "nano-banana-2", sel.Alias)
+	assert.Equal(t, "nano-banana-3", sel.Alias)
 }
 
 func TestApplySizeQualityAspect(t *testing.T) {

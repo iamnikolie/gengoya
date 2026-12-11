@@ -34,6 +34,7 @@ var configInitCmd = &cobra.Command{
 
 		openaiKey := readSecret(r, "OpenAI API key (blank = skip): ")
 		geminiKey := readSecret(r, "Gemini API key (blank = skip): ")
+		runwayKey := readSecret(r, "Runway API key, video only (blank = skip): ")
 
 		fmt.Print("Default model alias (blank = registry default): ")
 		model, _ := r.ReadString('\n')
@@ -49,6 +50,9 @@ var configInitCmd = &cobra.Command{
 		}
 		if geminiKey != "" {
 			cfg.Providers["gemini"] = config.ProviderKeys{APIKey: geminiKey}
+		}
+		if runwayKey != "" {
+			cfg.Providers["runway"] = config.ProviderKeys{APIKey: runwayKey}
 		}
 
 		if err := config.Save(cfg, profile); err != nil {
@@ -75,7 +79,7 @@ var configShowCmd = &cobra.Command{
 		} else {
 			fmt.Printf("default_model: (registry default)\n")
 		}
-		for _, p := range []string{"openai", "gemini"} {
+		for _, p := range keyProviders {
 			key := cfg.APIKey(p)
 			if key == "" {
 				fmt.Printf("%s: (no key)\n", p)
@@ -86,6 +90,9 @@ var configShowCmd = &cobra.Command{
 		return nil
 	},
 }
+
+// keyProviders are the providers `config show` lists keys for.
+var keyProviders = []string{"openai", "gemini", "runway"}
 
 // readSecret prompts for a key without echoing it when stdin is a terminal, so
 // it stays out of scrollback and screen recordings; piped input is read as a
