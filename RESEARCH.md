@@ -540,7 +540,7 @@ integer `duration`, `ratio` such as `480:854`. Schema limits: duration 2-45; eac
 audio 2-45 s, total <= 45 s; reference mode cannot mix with keyframes. Price per second,
 480p/720p/1080p: happywan 5/10/20 credits, happywan_prime 6.8/14/28.
 
-### 16.2 Runs (beagle photo 1440x2560, `03-persyk.wav` 3.58 s 24 kHz mono)
+### 16.2 Runs (beagle photo 1440x2560, `03-line.wav` 3.58 s 24 kHz mono)
 
 | Settings | Wall | Credits | Output |
 |---|---|---|---|

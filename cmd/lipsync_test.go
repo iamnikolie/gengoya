@@ -53,7 +53,7 @@ func TestBuildLipsyncPrompt(t *testing.T) {
 	assert.True(t, strings.HasSuffix(got, " Only the bulldog on the left speaks."))
 
 	assert.Equal(t, "only the bulldog speaks", lipsyncJobPrompt(" only the bulldog speaks ", "/x/03.wav"))
-	assert.Equal(t, "lipsync 03-persyk", lipsyncJobPrompt("", "/x/y/03-persyk.wav"))
+	assert.Equal(t, "lipsync 03-line", lipsyncJobPrompt("", "/x/y/03-line.wav"))
 }
 
 func TestAudioSecondsWAV(t *testing.T) {
